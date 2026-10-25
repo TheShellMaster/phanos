@@ -1,8 +1,9 @@
-"""Sub-pixel Unicode Braille renderer (`U+2800`..`U+28FF`) with horizontal/vertical locomotion and Phoenix fire gradient.
+"""Sub-pixel Unicode Braille renderer (`U+2801`..`U+28FF` + space `" "` for empty cells).
 
-Inspired by Mistral Vibe's `braille_renderer.py`, extended with sub-pixel `offset_x`/`offset_y`
-translation and multi-tone Rich fire styling so `PetitPhenix` can glide smoothly dot-by-dot
-across the terminal width.
+Directly follows Mistral Vibe's `braille_renderer.py` convention where empty 2x4 cells emit
+an ASCII space `" "` instead of `U+2800` (`⠀`) so terminal fonts never render background dots,
+and enforces even sub-pixel horizontal alignment (`offset_x`) so 1-pixel contour line art
+never splits across Braille cell boundaries.
 """
 
 from __future__ import annotations
@@ -26,11 +27,10 @@ _DOT_BITS: tuple[tuple[int, int], ...] = (
 
 # Phanos Fire Palette (matches ~/.config/opencode/themes/phanos.json)
 PHOENIX_ROW_COLORS: tuple[str, ...] = (
-    "#FFE89E",  # Row 0: Crown sparks & wing tips (bright pale gold)
-    "#FFD979",  # Row 1: Head crest & upper wings (warm gold)
-    "#FFC247",  # Row 2: Body, chest & mid-wings (intense Phanos gold)
-    "#F0A92A",  # Row 3: Lower wings & upper tail (amber flame)
-    "#E06C75",  # Row 4: Flowing tail plumes & trailing embers (crimson flame)
+    "#FFE89E",  # Row 0: Flame crown, head & upper wing arch (bright pale gold)
+    "#FFC247",  # Row 1: Primary wing feathers, eyes & beak (intense Phanos gold)
+    "#F0A92A",  # Row 2: Torso, talons & tail root (warm amber flame)
+    "#E06C75",  # Row 3: Flowing 3-plume tail & trailing embers (crimson flame)
 )
 
 
@@ -41,7 +41,8 @@ def render_braille(
     offset_x: int = 0,
     offset_y: int = 0,
     mirror_x: bool = False,
-    sprite_width_dots: int = 26,
+    sprite_width_dots: int = 32,
+    empty_char: str = " ",
 ) -> str:
     """Render a set of complex dot coordinates (`x + y*1j`) into a multiline Braille string.
 
@@ -49,13 +50,14 @@ def render_braille(
         dot_coords: Set of complex numbers where `int(c.real)` is the dot X and `int(c.imag)` is the dot Y.
         width: Width of the output canvas in terminal character cells (each cell is 2 dots wide).
         height: Height of the output canvas in terminal character cells (each cell is 4 dots high).
-        offset_x: Sub-pixel horizontal offset in Braille dots (allows smooth 1-dot-at-a-time movement).
+        offset_x: Sub-pixel horizontal offset in Braille dots (kept even by `PetitPhenix` for sharp cell alignment).
         offset_y: Sub-pixel vertical offset in Braille dots.
-        mirror_x: Whether to flip the sprite horizontally around `sprite_width_dots` (for facing left/right).
+        mirror_x: Whether to flip the sprite horizontally around `sprite_width_dots`.
         sprite_width_dots: Width of the sprite in dots when mirroring horizontally.
+        empty_char: Character emitted when a 2x4 cell has 0 active dots (`" "` by default, like Mistral Vibe).
 
     Returns:
-        Multiline string of `height` rows by `width` columns of Unicode Braille characters.
+        Multiline string of `height` rows by `width` columns.
     """
     transformed: set[complex] = set()
     for c in dot_coords:
@@ -76,7 +78,7 @@ def render_braille(
                 for dx in range(2):
                     if complex(base_x + dx, base_y + dy) in transformed:
                         mask |= 1 << _DOT_BITS[dy][dx]
-            row_chars.append(chr(_BRAILLE_BASE + mask))
+            row_chars.append(chr(_BRAILLE_BASE + mask) if mask else empty_char)
         lines.append("".join(row_chars))
     return "\n".join(lines)
 
@@ -88,7 +90,7 @@ def render_braille_rich(
     offset_x: int = 0,
     offset_y: int = 0,
     mirror_x: bool = False,
-    sprite_width_dots: int = 26,
+    sprite_width_dots: int = 32,
     extra_sparks: set[complex] | None = None,
 ) -> Text:
     """Render Braille dots into a Rich `Text` object with a Phanos vertical fire gradient."""

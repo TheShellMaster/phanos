@@ -14,42 +14,45 @@ from phanos.ui.widgets.phoenix.petit_phenix import (
 
 
 class TestPhoenixBraille(unittest.TestCase):
-    def test_render_braille_dimensions_and_unicode_range(self) -> None:
-        art = render_braille(STARTING_DOTS, width=30, height=4, offset_x=4)
+    def test_render_braille_dimensions_and_clean_spaces(self) -> None:
+        art = render_braille(STARTING_DOTS, width=16, height=4, offset_x=0)
         lines = art.split("\n")
         self.assertEqual(len(lines), 4)
+        self.assertEqual(lines[0], "⡠⠒⠒⠤⣀ ⢠⢊⢊⢢ ⣀⠤⠒⠒⢄")
+        self.assertEqual(lines[1], "⠑⠬⣉⡒⠤⣙⡎⢐⣓⠈⣞⡥⢒⣉⠥⠊")
         for line in lines:
-            self.assertEqual(len(line), 30)
+            self.assertEqual(len(line), 16)
             for ch in line:
-                self.assertTrue(0x2800 <= ord(ch) <= 0x28FF, f"Non-Braille char: {ch!r}")
-        # Ensure non-blank Braille dots are rendered
-        non_empty = sum(1 for ch in art if ord(ch) > 0x2800)
-        self.assertGreater(non_empty, 15)
+                self.assertTrue(
+                    ch == " " or (0x2801 <= ord(ch) <= 0x28FF),
+                    f"Unexpected char: {ch!r}",
+                )
 
     def test_all_transitions_produce_valid_distinct_frames(self) -> None:
-        base_art = render_braille(STARTING_DOTS, width=20, height=4)
+        base_art = render_braille(STARTING_DOTS, width=16, height=4)
         for tr in ALL_TRANSITIONS:
             mutated = apply_transitions(STARTING_DOTS, [tr])
-            frame_art = render_braille(mutated, width=20, height=4)
+            frame_art = render_braille(mutated, width=16, height=4)
             self.assertNotEqual(base_art, frame_art)
 
-    def test_horizontal_locomotion_and_mirroring(self) -> None:
+    def test_horizontal_locomotion_keeps_even_alignment(self) -> None:
         phenix = PetitPhenix(animate=False, track_width=30, track_height=4, movable=True)
         initial_x = phenix.offset_x
+        self.assertEqual(initial_x % 2, 0)
         initial_frame = phenix.render_plain()
 
-        # Advance 10 steps in busy flight mode so it moves horizontally every tick
         phenix.is_busy = True
         positions = {initial_x}
         for _ in range(25):
             phenix.step_once()
+            self.assertEqual(phenix.offset_x % 2, 0, "offset_x must stay even so Braille cells never split")
             positions.add(phenix.offset_x)
 
-        self.assertGreater(len(positions), 5, "PetitPhenix should move horizontally across the track")
+        self.assertGreater(len(positions), 5, "PetitPhenix should glide horizontally across the track")
         self.assertNotEqual(initial_frame, phenix.render_plain())
 
     def test_rich_fire_gradient(self) -> None:
-        rich_text = render_braille_rich(STARTING_DOTS, width=20, height=4, offset_x=2)
+        rich_text = render_braille_rich(STARTING_DOTS, width=16, height=4, offset_x=0)
         self.assertEqual(len(rich_text.plain.split("\n")), 4)
         self.assertTrue(len(rich_text.spans) >= 4)
 

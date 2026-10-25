@@ -91,7 +91,7 @@ async def _list_models_cli(project_dir: str, port: int | None) -> int:
         await catalog.refresh(client)
         models = catalog.list_models()
 
-        phoenix_art = render_braille_rich(STARTING_DOTS, width=14, height=4, offset_x=1)
+        phoenix_art = render_braille_rich(STARTING_DOTS, width=16, height=4, offset_x=0)
         console.print(phoenix_art)
         console.print(
             f"[bold #FFC247]🔥 Catalogue de Modèles Phanos CLI[/] "
