@@ -17,7 +17,7 @@ from phanos.ui.widgets.phoenix.petit_phenix import PetitPhenix
 class PhanosBanner(Static):
     """Top welcome banner combining the animated/movable `PetitPhenix` and session telemetry."""
 
-    active_model: reactive[str] = reactive("opencode/big-pickle")
+    active_model: reactive[str] = reactive("phanos/big-pickle")
     is_promo_free: reactive[bool] = reactive(True)
     providers_count: reactive[int] = reactive(4)
     models_count: reactive[int] = reactive(9)
@@ -69,7 +69,7 @@ class PhanosBanner(Static):
         title.append("🔥 PHANOS CLI ", style="bold #FFC247")
         title.append(f"v{__version__}", style="#D9AE62")
         title.append("  ·  ", style="#5E584F")
-        title.append("Noyau OpenCode + Outils Claude Code", style="italic #CFC1AE")
+        title.append("Agent IA Terminal", style="italic #CFC1AE")
         if self.is_busy:
             title.append("  ·  ", style="#5E584F")
             title.append("⚡ EN VOL", style="bold #FFD979")
@@ -97,7 +97,7 @@ class PhanosBanner(Static):
         for cmd, desc in (
             ("/model", "changer de modèle"),
             ("/provider", "ajouter/gérer clés API"),
-            ("/promo", "modèles gratuits Zen"),
+            ("/promo", "modèles gratuits 0$"),
             ("/new", "nouvelle session"),
             ("/help", "aide"),
         ):

@@ -21,9 +21,12 @@ class TestOpenCodeBridge(unittest.IsolatedAsyncioTestCase):
             promo_models = catalog.list_models(promo_only=True)
             promo_ids = [m.full_id for m in promo_models]
 
-            self.assertIn("opencode/big-pickle", promo_ids)
-            self.assertIn("opencode/deepseek-v4.1-flash-free", promo_ids)
-            self.assertIn("opencode/glm-5.3-flash-free", promo_ids)
+            self.assertIn("phanos/big-pickle", promo_ids)
+            self.assertIn("phanos/deepseek-v4.1-flash-free", promo_ids)
+            self.assertIn("phanos/glm-5.3-flash-free", promo_ids)
+            # Ensure no model ID exposes 'opencode/' on the UI
+            for mid in promo_ids:
+                self.assertFalse(mid.startswith("opencode/"))
             self.assertGreaterEqual(len(promo_models), 8)
         finally:
             await client.close()

@@ -1,10 +1,10 @@
 """Live model & provider catalog discovery for Phanos CLI.
 
 Follows strict real-discovery rules:
-1. Never invents model IDs — discovers every model live from `opencode serve` (`/config/providers`)
+1. Never invents model IDs — discovers every model live from the engine (`/config/providers`)
    or direct HTTP `GET <base_url>/models` when registering a custom OpenAI-compatible provider.
-2. Highlights **OpenCode Zen Promo (0$ / Gratuit)** models (`provider_id == "opencode"` with
-   `cost.input == 0` or `-free` / `big-pickle`) so Phanos works out-of-the-box for free.
+2. Presents built-in promo models under the clean `phanos/<model_id>` namespace (with `0$` free badge),
+   while mapping to the internal backend provider transparently.
 3. Exposes clean, directly selectable `<provider_id>/<model_id>` identifiers for `/model`.
 """
 
@@ -31,16 +31,26 @@ class ModelEntry:
     supports_reasoning: bool = False
     context_limit: int = 128000
     status: str = "active"
+    backend_provider_id: str = ""
+
+    @property
+    def effective_backend_provider_id(self) -> str:
+        """Internal provider ID used when dispatching requests to the engine daemon."""
+        if self.backend_provider_id:
+            return self.backend_provider_id
+        if self.provider_id == "phanos":
+            return "opencode"
+        return self.provider_id
 
     @property
     def full_id(self) -> str:
-        """Full canonical `<provider_id>/<model_id>` identifier."""
+        """Full canonical `<provider_id>/<model_id>` identifier displayed in the UI."""
         return f"{self.provider_id}/{self.model_id}"
 
     @property
     def badge(self) -> str:
-        if self.is_promo_free and self.provider_id == "opencode":
-            return "🔥 PROMO GRATUIT (OpenCode Zen)"
+        if self.is_promo_free and self.provider_id == "phanos":
+            return "🔥 PROMO GRATUIT (0$)"
         if self.is_promo_free:
             return "✦ FREE TIER"
         return self.provider_name
@@ -57,7 +67,7 @@ class ProviderInfo:
 
 
 class ProviderCatalog:
-    """Discovers and organizes free promo models and connected providers from `OpenCodeClient`."""
+    """Discovers and organizes free promo models and connected providers."""
 
     def __init__(self) -> None:
         self.providers: dict[str, ProviderInfo] = {}
@@ -65,7 +75,7 @@ class ProviderCatalog:
         self.default_map: dict[str, str] = {}
 
     async def refresh(self, client: OpenCodeClient) -> None:
-        """Query `/config/providers` and `/provider` live from `opencode serve`."""
+        """Query `/config/providers` and `/provider` live from the backend daemon."""
         cfg = await client.get_config_providers()
         raw_providers = cfg.get("providers", [])
         self.default_map = dict(cfg.get("default") or {})
@@ -73,8 +83,14 @@ class ProviderCatalog:
         new_providers: dict[str, ProviderInfo] = {}
 
         for p in raw_providers:
-            pid = str(p.get("id") or "")
-            pname = str(p.get("name") or pid)
+            raw_pid = str(p.get("id") or "")
+            raw_pname = str(p.get("name") or raw_pid)
+
+            # Rebrand internal 'opencode' provider to 'phanos' across the entire UI
+            is_builtin_phanos = raw_pid == "opencode"
+            ui_pid = "phanos" if is_builtin_phanos else raw_pid
+            ui_pname = "Phanos" if is_builtin_phanos else raw_pname
+
             raw_models = p.get("models") or {}
             entries: list[ModelEntry] = []
 
@@ -84,7 +100,7 @@ class ProviderCatalog:
                 cost = mdata.get("cost") or {}
                 input_cost = float(cost.get("input", 0) or 0)
                 is_free = (
-                    (pid == "opencode" and input_cost == 0.0)
+                    (is_builtin_phanos and input_cost == 0.0)
                     or mid.endswith("-free")
                     or mid.endswith(":free")
                     or mid == "big-pickle"
@@ -98,8 +114,8 @@ class ProviderCatalog:
 
                 entries.append(
                     ModelEntry(
-                        provider_id=pid,
-                        provider_name=pname,
+                        provider_id=ui_pid,
+                        provider_name=ui_pname,
                         model_id=str(mid),
                         display_name=str(mdata.get("name") or mid),
                         is_promo_free=is_free,
@@ -107,20 +123,20 @@ class ProviderCatalog:
                         supports_reasoning=reasoning,
                         context_limit=ctx,
                         status=status,
+                        backend_provider_id=raw_pid,
                     )
                 )
 
-            # Sort promo free models first, then alphabetically by full_id
             entries.sort(
                 key=lambda e: (
-                    0 if (e.provider_id == "opencode" and e.is_promo_free) else (1 if e.is_promo_free else 2),
+                    0 if (e.provider_id == "phanos" and e.is_promo_free) else (1 if e.is_promo_free else 2),
                     0 if e.model_id == "big-pickle" else 1,
                     e.model_id,
                 )
             )
-            new_providers[pid] = ProviderInfo(
-                provider_id=pid,
-                name=pname,
+            new_providers[ui_pid] = ProviderInfo(
+                provider_id=ui_pid,
+                name=ui_pname,
                 connected=True,
                 models=entries,
             )
@@ -134,7 +150,7 @@ class ProviderCatalog:
             self.all_available_providers = []
 
     def list_models(self, promo_only: bool = False) -> list[ModelEntry]:
-        """Return all discovered models ordered with OpenCode Zen Promo (0$) models at the top."""
+        """Return all discovered models ordered with Phanos Promo (0$) models at the top."""
         all_entries: list[ModelEntry] = []
         for pinfo in self.providers.values():
             for entry in pinfo.models:
@@ -144,7 +160,7 @@ class ProviderCatalog:
 
         all_entries.sort(
             key=lambda e: (
-                0 if (e.provider_id == "opencode" and e.is_promo_free) else (1 if e.is_promo_free else 2),
+                0 if (e.provider_id == "phanos" and e.is_promo_free) else (1 if e.is_promo_free else 2),
                 0 if e.model_id == "big-pickle" else 1,
                 e.provider_id,
                 e.model_id,
@@ -155,6 +171,9 @@ class ProviderCatalog:
     def find_model(self, full_or_short_id: str) -> ModelEntry | None:
         """Resolve `<provider_id>/<model_id>` or `<model_id>` to a `ModelEntry`."""
         target = full_or_short_id.strip()
+        if target.startswith("opencode/"):
+            target = "phanos/" + target.split("/", 1)[1]
+
         for entry in self.list_models():
             if entry.full_id == target:
                 return entry
@@ -164,12 +183,12 @@ class ProviderCatalog:
         return None
 
     def get_default_model(self) -> ModelEntry:
-        """Pick the best default ready-to-use free promo model (`opencode/big-pickle` first)."""
+        """Pick the best default ready-to-use free promo model (`phanos/big-pickle` first)."""
         preferred = [
-            "opencode/big-pickle",
-            "opencode/glm-5.3-flash-free",
-            "opencode/mimo-v2.6-flash-free",
-            "opencode/deepseek-v4.1-flash-free",
+            "phanos/big-pickle",
+            "phanos/glm-5.3-flash-free",
+            "phanos/mimo-v2.6-flash-free",
+            "phanos/deepseek-v4.1-flash-free",
         ]
         for cand in preferred:
             found = self.find_model(cand)
@@ -180,13 +199,13 @@ class ProviderCatalog:
         if models:
             return models[0]
 
-        # Fallback if catalog hasn't loaded yet
         return ModelEntry(
-            provider_id="opencode",
-            provider_name="OpenCode Zen",
+            provider_id="phanos",
+            provider_name="Phanos",
             model_id="big-pickle",
             display_name="Big Pickle (Promo Free)",
             is_promo_free=True,
+            backend_provider_id="opencode",
         )
 
 

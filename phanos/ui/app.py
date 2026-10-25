@@ -150,7 +150,7 @@ class PhanosApp(App[None]):
 
     async def on_mount(self) -> None:
         self.query_one("#prompt-input", Input).focus()
-        self._update_footer("Connexion au moteur OpenCode Core…")
+        self._update_footer("Initialisation du moteur Phanos…")
         self._initialize_backend()
 
     async def on_unmount(self) -> None:
@@ -170,12 +170,15 @@ class PhanosApp(App[None]):
                     self.current_model = found
                 elif "/" in self._requested_model:
                     pid, mid = self._requested_model.split("/", 1)
+                    ui_pid = "phanos" if pid in ("phanos", "opencode") else pid
+                    backend_pid = "opencode" if ui_pid == "phanos" else pid
                     self.current_model = ModelEntry(
-                        provider_id=pid,
-                        provider_name=pid,
+                        provider_id=ui_pid,
+                        provider_name="Phanos" if ui_pid == "phanos" else ui_pid,
                         model_id=mid,
                         display_name=mid,
-                        is_promo_free=(pid == "opencode" or mid.endswith("free")),
+                        is_promo_free=(ui_pid == "phanos" or mid.endswith("free")),
+                        backend_provider_id=backend_pid,
                     )
             else:
                 self.current_model = self.catalog.get_default_model()
@@ -194,7 +197,7 @@ class PhanosApp(App[None]):
             self._sync_banner_and_footer()
             self._sse_task = asyncio.create_task(self._consume_sse_events())
         except Exception as exc:
-            self._append_system_notice(f"⚠ Erreur d'initialisation OpenCode : {exc}", is_error=True)
+            self._append_system_notice(f"⚠ Erreur d'initialisation du moteur : {exc}", is_error=True)
             self._update_footer(f"Erreur moteur: {exc}")
 
     def _sync_banner_and_footer(self) -> None:
@@ -274,12 +277,12 @@ class PhanosApp(App[None]):
             await self.client.send_prompt_async(
                 session_id=self.session_id,
                 text=prompt_text,
-                provider_id=self.current_model.provider_id,
+                provider_id=self.current_model.effective_backend_provider_id,
                 model_id=self.current_model.model_id,
             )
         except Exception as exc:
             self._set_busy_state(False)
-            self._append_system_notice(f"✗ Erreur d'envoi au moteur OpenCode : {exc}", is_error=True)
+            self._append_system_notice(f"✗ Erreur d'envoi au moteur : {exc}", is_error=True)
 
     def _set_busy_state(self, busy: bool, status_label: str = "") -> None:
         self.is_busy = busy
@@ -306,12 +309,15 @@ class PhanosApp(App[None]):
                     )
                 elif "/" in arg:
                     pid, mid = arg.split("/", 1)
+                    ui_pid = "phanos" if pid in ("phanos", "opencode") else pid
+                    backend_pid = "opencode" if ui_pid == "phanos" else pid
                     self.current_model = ModelEntry(
-                        provider_id=pid,
-                        provider_name=pid,
+                        provider_id=ui_pid,
+                        provider_name="Phanos" if ui_pid == "phanos" else ui_pid,
                         model_id=mid,
                         display_name=mid,
-                        is_promo_free=(pid == "opencode" or mid.endswith("free")),
+                        is_promo_free=(ui_pid == "phanos" or mid.endswith("free")),
+                        backend_provider_id=backend_pid,
                     )
                     self._sync_banner_and_footer()
                     self._append_system_notice(f"✦ Modèle actif changé vers : {self.current_model.full_id}")
@@ -343,7 +349,7 @@ class PhanosApp(App[None]):
             promo_models = [m.full_id for m in self.catalog.list_models(promo_only=True)]
             self._append_system_notice(
                 f"🔥 Statut Phanos CLI\n"
-                f"  • Session OpenCode : {self.session_id}\n"
+                f"  • Session active   : {self.session_id}\n"
                 f"  • Modèle actif     : {self.current_model.full_id} ({self.current_model.badge})\n"
                 f"  • Providers actifs : {provs}\n"
                 f"  • Modèles Promo 0$ : {len(promo_models)} disponibles ({', '.join(promo_models[:5])}…)\n"
@@ -354,13 +360,13 @@ class PhanosApp(App[None]):
         if cmd == "/help":
             self._append_system_notice(
                 "🔥 Commandes Phanos CLI :\n"
-                "  • /model [id]   : Choisir parmi tous les modèles découverts (Promo OpenCode Zen + Providers)\n"
-                "  • /promo        : Afficher uniquement les modèles 100% gratuits (0$ OpenCode Zen & Free Tier)\n"
+                "  • /model [id]   : Choisir parmi tous les modèles découverts (Promo 0$ + Providers)\n"
+                "  • /promo        : Afficher uniquement les modèles 100% gratuits (0$ & Free Tier)\n"
                 "  • /provider     : Connecter une clé API ou ajouter un serveur OpenAI-compatible (avec /models)\n"
                 "  • /new, /clear  : Démarrer une nouvelle session propre\n"
-                "  • /status, /mcp : Afficher l'état du serveur OpenCode, des providers et des MCP\n"
+                "  • /status, /mcp : Afficher l'état du moteur, des providers et des MCP\n"
                 "  • /exit, /quit  : Fermer Phanos CLI\n"
-                "  • Raccourcis    : [ctrl+o] Déplier/replier les sorties d'outils Claude Code · [esc] Interrompre"
+                "  • Raccourcis    : [ctrl+o] Déplier/replier les sorties d'outils · [esc] Interrompre"
             )
             return
 

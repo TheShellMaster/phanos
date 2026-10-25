@@ -22,7 +22,7 @@ from phanos.core.providers import (
 
 
 class ModelSelectModal(ModalScreen[ModelEntry | None]):
-    """Interactive `/model` selector modal with live search and 🔥 OpenCode Zen Promo highlighting."""
+    """Interactive `/model` selector modal with live search and 🔥 Phanos Promo 0$ highlighting."""
 
     BINDINGS = [
         Binding("escape", "cancel", "Fermer", show=True),
@@ -43,7 +43,7 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
 
     def compose(self) -> ComposeResult:
         title_str = (
-            "🔥 Sélecteur de Modèles — PROMO GRATUITS (OpenCode Zen 0$)"
+            "🔥 Sélecteur de Modèles — PROMO GRATUITS (0$)"
             if self.promo_only
             else "🔥 Sélecteur de Modèles Phanos (/model)"
         )
@@ -54,7 +54,7 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
                 id="modal-subtitle",
             )
             yield Input(
-                placeholder="Filtrer les modèles (ex: opencode, free, big-pickle, glm, deepseek, groq, nvidia)…",
+                placeholder="Filtrer les modèles (ex: phanos, free, big-pickle, glm, deepseek, groq, nvidia)…",
                 id="model-filter-input",
             )
             yield OptionList(id="model-option-list")
@@ -90,7 +90,7 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
             is_cur = entry.full_id == self.current_full_id
             label.append("● " if is_cur else "  ", style="bold #FFC247" if is_cur else "#5E584F")
             label.append(f"{entry.full_id:<44}", style="bold #F4ECE1" if is_cur else "#CFC1AE")
-            if entry.is_promo_free and entry.provider_id == "opencode":
+            if entry.is_promo_free and entry.provider_id == "phanos":
                 label.append(" [🔥 PROMO 0$] ", style="bold #151412 on #FFC247")
             elif entry.is_promo_free:
                 label.append(" [FREE] ", style="bold #151412 on #7EC699")
@@ -132,18 +132,18 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
         self._discovered_models: list[str] = []
 
     def compose(self) -> ComposeResult:
-        connected_ids = ", ".join(sorted(self.catalog.providers.keys())) or "opencode"
+        connected_ids = ", ".join(sorted(self.catalog.providers.keys())) or "phanos"
         with Vertical(id="modal-dialog"):
             yield Label("🔌 Gestionnaire de Providers IA (/provider)", id="modal-title")
             yield Label(
-                f"Providers connectés : {connected_ids}  (OpenCode Zen est inclus gratuitement par défaut)",
+                f"Providers connectés : {connected_ids}  (Phanos Promo 0$ est inclus gratuitement par défaut)",
                 id="modal-subtitle",
             )
             yield Label("1. Identifiant du Provider (ex: anthropic, openai, groq, openrouter, nvidia, mistral, custom) :")
             yield Input(placeholder="ex: groq, openrouter, anthropic, mistral, custom-local…", id="prov-id-input")
             yield Label("2. Clé API (optionnelle pour serveurs locaux) :")
             yield Input(placeholder="sk-...", password=True, id="prov-key-input")
-            yield Label("3. Base URL OpenAI-compatible (optionnel — laisser vide pour un provider natif OpenCode) :")
+            yield Label("3. Base URL OpenAI-compatible (optionnel — laisser vide pour un provider standard) :")
             yield Input(placeholder="ex: https://api.groq.com/openai/v1 ou http://localhost:11434/v1", id="prov-url-input")
             yield Label("", id="prov-discovery-status")
             with Horizontal(id="modal-buttons"):
@@ -212,7 +212,7 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
 
 
 class PermissionModal(ModalScreen[str]):
-    """Interactive Claude Code style permission confirmation modal for sensitive tool calls."""
+    """Interactive permission confirmation modal for sensitive tool calls."""
 
     BINDINGS = [
         Binding("y", "allow_once", "Autoriser (1x)", show=True),
