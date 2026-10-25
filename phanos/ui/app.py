@@ -1,0 +1,613 @@
+"""Main Textual Application (`PhanosApp`) for Phanos CLI.
+
+Combines:
+1. `PhanosBanner` with the animated & movable Braille Phoenix (`PetitPhenix`).
+2. `OpenCodeClient` async HTTP + SSE engine (`opencode serve`) with 0$ OpenCode Zen promo models.
+3. Claude Code real-time tool display (`ClaudeToolWidget` `⏺`/`⎿` & `ClaudeStarSpinner` `✻`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from rich.markdown import Markdown
+from rich.text import Text
+from textual import on, work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.widgets import Input, Static
+
+from phanos.core.opencode_client import OpenCodeClient
+from phanos.core.providers import ModelEntry, ProviderCatalog
+from phanos.ui.modals import ModelSelectModal, PermissionModal, ProviderManagerModal
+from phanos.ui.widgets.claude_tools.star_spinner import ClaudeStarSpinner
+from phanos.ui.widgets.claude_tools.tool_call_widget import ClaudeToolWidget
+from phanos.ui.widgets.phoenix.banner import PhanosBanner
+
+
+class AssistantTextWidget(Static):
+    """Streaming Markdown assistant message widget."""
+
+    def __init__(self, part_id: str, initial_text: str = "", **kwargs: Any) -> None:
+        super().__init__("", classes="assistant-msg", **kwargs)
+        self.part_id = part_id
+        self._text_content = initial_text
+
+    def on_mount(self) -> None:
+        self._render_md()
+
+    def set_text(self, new_text: str) -> None:
+        self._text_content = new_text
+        self._render_md()
+
+    def append_delta(self, delta: str) -> None:
+        self._text_content += delta
+        self._render_md()
+
+    @property
+    def raw_text(self) -> str:
+        return self._text_content
+
+    def _render_md(self) -> None:
+        content = self._text_content.strip()
+        if not content:
+            self.update("")
+            return
+        self.update(Markdown(content))
+
+
+class ReasoningWidget(Static):
+    """Subtle collapsible reasoning/thinking trace widget."""
+
+    def __init__(self, part_id: str, initial_text: str = "", **kwargs: Any) -> None:
+        super().__init__("", classes="reasoning-msg", **kwargs)
+        self.part_id = part_id
+        self._text_content = initial_text
+
+    def on_mount(self) -> None:
+        self._render_reasoning()
+
+    def set_text(self, new_text: str) -> None:
+        self._text_content = new_text
+        self._render_reasoning()
+
+    def append_delta(self, delta: str) -> None:
+        self._text_content += delta
+        self._render_reasoning()
+
+    def _render_reasoning(self) -> None:
+        cleaned = " ".join(self._text_content.strip().split())
+        if not cleaned:
+            self.update("")
+            return
+        if len(cleaned) > 160:
+            cleaned = "…" + cleaned[-157:]
+        line = Text()
+        line.append("  💭 ", style="#8E8474")
+        line.append(cleaned, style="italic #8E8474")
+        self.update(line)
+
+
+class PhanosApp(App[None]):
+    """Phanos CLI interactive TUI."""
+
+    CSS_PATH = Path(__file__).with_name("app.tcss")
+    TITLE = "Phanos CLI"
+
+    BINDINGS = [
+        Binding("escape", "interrupt_generation", "Interrompre", show=True),
+        Binding("ctrl+o", "toggle_tool_details", "Détails outils (ctrl+o)", show=True),
+        Binding("f2", "open_model_modal", "Modèles (/model)", show=True),
+        Binding("ctrl+n", "new_session", "Nouvelle session", show=True),
+        Binding("ctrl+c", "quit_or_interrupt", "Quitter", show=True),
+    ]
+
+    def __init__(
+        self,
+        project_dir: str | None = None,
+        initial_model: str | None = None,
+        session_id: str | None = None,
+        continue_last: bool = False,
+        port: int | None = None,
+        animate_phoenix: bool = True,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.client = OpenCodeClient(project_dir=project_dir, port=port)
+        self.catalog = ProviderCatalog()
+        self._requested_model = initial_model
+        self._requested_session_id = session_id
+        self._continue_last = continue_last
+        self._animate_phoenix = animate_phoenix
+
+        self.session_id: str = ""
+        self.current_model: ModelEntry = self.catalog.get_default_model()
+        self.is_busy: bool = False
+
+        # Part & widget tracking per partID / callID
+        self._part_types: dict[str, str] = {}
+        self._text_widgets: dict[str, AssistantTextWidget] = {}
+        self._reasoning_widgets: dict[str, ReasoningWidget] = {}
+        self._tool_widgets: dict[str, ClaudeToolWidget] = {}
+        self._user_message_ids: set[str] = set()
+        self._sse_task: asyncio.Task[None] | None = None
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="main-scroll"):
+            yield PhanosBanner(animate=self._animate_phoenix, id="phanos-banner")
+        yield ClaudeStarSpinner(id="claude-spinner")
+        with Vertical(id="bottom-bar"):
+            with Horizontal(id="prompt-container"):
+                yield Static("❯ ", id="prompt-prefix")
+                yield Input(
+                    placeholder="Posez une question, demandez une modification de code, ou tapez /model, /provider, /promo, /help…",
+                    id="prompt-input",
+                )
+            yield Static("", id="status-footer")
+
+    async def on_mount(self) -> None:
+        self.query_one("#prompt-input", Input).focus()
+        self._update_footer("Connexion au moteur OpenCode Core…")
+        self._initialize_backend()
+
+    async def on_unmount(self) -> None:
+        if self._sse_task is not None:
+            self._sse_task.cancel()
+        await self.client.close()
+
+    @work(exclusive=True)
+    async def _initialize_backend(self) -> None:
+        try:
+            await self.client.ensure_server()
+            await self.catalog.refresh(self.client)
+
+            if self._requested_model:
+                found = self.catalog.find_model(self._requested_model)
+                if found is not None:
+                    self.current_model = found
+                elif "/" in self._requested_model:
+                    pid, mid = self._requested_model.split("/", 1)
+                    self.current_model = ModelEntry(
+                        provider_id=pid,
+                        provider_name=pid,
+                        model_id=mid,
+                        display_name=mid,
+                        is_promo_free=(pid == "opencode" or mid.endswith("free")),
+                    )
+            else:
+                self.current_model = self.catalog.get_default_model()
+
+            if self._requested_session_id:
+                self.session_id = self._requested_session_id
+            elif self._continue_last:
+                sessions = await self.client.list_sessions()
+                if sessions:
+                    self.session_id = str(sessions[0].get("id") or "")
+
+            if not self.session_id:
+                created = await self.client.create_session()
+                self.session_id = str(created.get("id") or "")
+
+            self._sync_banner_and_footer()
+            self._sse_task = asyncio.create_task(self._consume_sse_events())
+        except Exception as exc:
+            self._append_system_notice(f"⚠ Erreur d'initialisation OpenCode : {exc}", is_error=True)
+            self._update_footer(f"Erreur moteur: {exc}")
+
+    def _sync_banner_and_footer(self) -> None:
+        banner = self.query_one("#phanos-banner", PhanosBanner)
+        banner.active_model = self.current_model.full_id
+        banner.is_promo_free = self.current_model.is_promo_free
+        banner.providers_count = len(self.catalog.providers)
+        banner.models_count = len(self.catalog.list_models())
+        banner.is_busy = self.is_busy
+        self._update_footer()
+
+    def _update_footer(self, extra: str = "") -> None:
+        footer = self.query_one("#status-footer", Static)
+        txt = Text()
+        txt.append(" 🔥 Phanos ", style="bold #FFC247")
+        txt.append(f"│ {self.current_model.full_id} ", style="#F4ECE1")
+        if self.current_model.is_promo_free:
+            txt.append("(0$ PROMO) ", style="bold #7EC699")
+        txt.append("│ ", style="#5E584F")
+        txt.append("ctrl+o", style="bold #CFC1AE")
+        txt.append(" détails outils · ", style="#8E8474")
+        txt.append("/model", style="bold #CFC1AE")
+        txt.append(" modèles · ", style="#8E8474")
+        txt.append("/provider", style="bold #CFC1AE")
+        txt.append(" clés API · ", style="#8E8474")
+        txt.append("esc", style="bold #CFC1AE")
+        txt.append(" interrompre", style="#8E8474")
+        if extra:
+            txt.append(f"  │ {extra}", style="italic #D9AE62")
+        footer.update(txt)
+
+    def _scroll_to_bottom(self) -> None:
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        scroll.scroll_end(animate=False)
+
+    def _append_user_message(self, content: str) -> None:
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        msg = Text()
+        msg.append("❯ ", style="bold #FFC247")
+        msg.append(content, style="bold #F4ECE1")
+        scroll.mount(Static(msg, classes="user-msg"))
+        self._scroll_to_bottom()
+
+    def _append_system_notice(self, message: str, is_error: bool = False) -> None:
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        style = "bold #E06C75" if is_error else "#D9AE62"
+        scroll.mount(Static(Text(message, style=style), classes="system-notice"))
+        self._scroll_to_bottom()
+
+    @on(Input.Submitted, "#prompt-input")
+    async def _on_prompt_submitted(self, event: Input.Submitted) -> None:
+        raw = event.value.strip()
+        event.input.value = ""
+        if not raw:
+            return
+
+        if raw.startswith("/"):
+            await self._handle_slash_command(raw)
+            return
+
+        await self.submit_user_prompt(raw)
+
+    async def submit_user_prompt(self, prompt_text: str) -> None:
+        """Send a user prompt to the active OpenCode session and start the Claude Code spinner."""
+        self._append_user_message(prompt_text)
+
+        if not self.session_id:
+            try:
+                created = await self.client.create_session()
+                self.session_id = str(created.get("id") or "")
+            except Exception as exc:
+                self._append_system_notice(f"✗ Impossible de créer une session : {exc}", is_error=True)
+                return
+
+        self._set_busy_state(True, status_label="Igniting…")
+        try:
+            await self.client.send_prompt_async(
+                session_id=self.session_id,
+                text=prompt_text,
+                provider_id=self.current_model.provider_id,
+                model_id=self.current_model.model_id,
+            )
+        except Exception as exc:
+            self._set_busy_state(False)
+            self._append_system_notice(f"✗ Erreur d'envoi au moteur OpenCode : {exc}", is_error=True)
+
+    def _set_busy_state(self, busy: bool, status_label: str = "") -> None:
+        self.is_busy = busy
+        spinner = self.query_one("#claude-spinner", ClaudeStarSpinner)
+        if busy:
+            spinner.start(status_label)
+        else:
+            spinner.stop()
+        self._sync_banner_and_footer()
+
+    async def _handle_slash_command(self, raw_cmd: str) -> None:
+        parts = raw_cmd.strip().split(maxsplit=1)
+        cmd = parts[0].lower()
+        arg = parts[1].strip() if len(parts) > 1 else ""
+
+        if cmd in ("/model", "/models"):
+            if arg:
+                found = self.catalog.find_model(arg)
+                if found is not None:
+                    self.current_model = found
+                    self._sync_banner_and_footer()
+                    self._append_system_notice(
+                        f"✦ Modèle actif changé vers : {found.full_id} [{found.badge}]"
+                    )
+                elif "/" in arg:
+                    pid, mid = arg.split("/", 1)
+                    self.current_model = ModelEntry(
+                        provider_id=pid,
+                        provider_name=pid,
+                        model_id=mid,
+                        display_name=mid,
+                        is_promo_free=(pid == "opencode" or mid.endswith("free")),
+                    )
+                    self._sync_banner_and_footer()
+                    self._append_system_notice(f"✦ Modèle actif changé vers : {self.current_model.full_id}")
+                else:
+                    self._append_system_notice(
+                        f"⚠ Modèle '{arg}' introuvable. Utilisez `/model` pour ouvrir le sélecteur.",
+                        is_error=True,
+                    )
+            else:
+                self.action_open_model_modal(promo_only=False)
+            return
+
+        if cmd == "/promo":
+            self.action_open_model_modal(promo_only=True)
+            return
+
+        if cmd in ("/provider", "/providers", "/connect"):
+            self.action_open_provider_modal()
+            return
+
+        if cmd in ("/new", "/clear"):
+            await self.action_new_session()
+            return
+
+        if cmd in ("/status", "/mcp"):
+            mcp_info = await self.client.get_mcp_status()
+            mcp_names = ", ".join(mcp_info.keys()) if mcp_info else "aucun"
+            provs = ", ".join(sorted(self.catalog.providers.keys()))
+            promo_models = [m.full_id for m in self.catalog.list_models(promo_only=True)]
+            self._append_system_notice(
+                f"🔥 Statut Phanos CLI\n"
+                f"  • Session OpenCode : {self.session_id}\n"
+                f"  • Modèle actif     : {self.current_model.full_id} ({self.current_model.badge})\n"
+                f"  • Providers actifs : {provs}\n"
+                f"  • Modèles Promo 0$ : {len(promo_models)} disponibles ({', '.join(promo_models[:5])}…)\n"
+                f"  • Serveurs MCP     : {mcp_names}"
+            )
+            return
+
+        if cmd == "/help":
+            self._append_system_notice(
+                "🔥 Commandes Phanos CLI :\n"
+                "  • /model [id]   : Choisir parmi tous les modèles découverts (Promo OpenCode Zen + Providers)\n"
+                "  • /promo        : Afficher uniquement les modèles 100% gratuits (0$ OpenCode Zen & Free Tier)\n"
+                "  • /provider     : Connecter une clé API ou ajouter un serveur OpenAI-compatible (avec /models)\n"
+                "  • /new, /clear  : Démarrer une nouvelle session propre\n"
+                "  • /status, /mcp : Afficher l'état du serveur OpenCode, des providers et des MCP\n"
+                "  • /exit, /quit  : Fermer Phanos CLI\n"
+                "  • Raccourcis    : [ctrl+o] Déplier/replier les sorties d'outils Claude Code · [esc] Interrompre"
+            )
+            return
+
+        if cmd in ("/exit", "/quit"):
+            await self.action_quit()
+            return
+
+        self._append_system_notice(
+            f"⚠ Commande inconnue : {cmd}. Tapez /help pour voir les commandes disponibles.",
+            is_error=True,
+        )
+
+    def action_open_model_modal(self, promo_only: bool = False) -> None:
+        """Open the interactive `/model` selection modal."""
+
+        def _on_selected(selected: ModelEntry | None) -> None:
+            if selected is not None:
+                self.current_model = selected
+                self._sync_banner_and_footer()
+                self._append_system_notice(
+                    f"✦ Modèle sélectionné : {selected.full_id} ({selected.badge})"
+                )
+            self.query_one("#prompt-input", Input).focus()
+
+        self.push_screen(
+            ModelSelectModal(
+                catalog=self.catalog,
+                current_full_id=self.current_model.full_id,
+                promo_only=promo_only,
+            ),
+            _on_selected,
+        )
+
+    def action_open_provider_modal(self) -> None:
+        """Open the interactive `/provider` connection modal."""
+
+        def _on_saved(result: dict[str, Any] | None) -> None:
+            if result:
+                pid = result.get("provider_id", "")
+                self._sync_banner_and_footer()
+                self._append_system_notice(
+                    f"✓ Provider '{pid}' connecté avec succès ! Tapez `/model` pour choisir ses modèles."
+                )
+            self.query_one("#prompt-input", Input).focus()
+
+        self.push_screen(
+            ProviderManagerModal(client=self.client, catalog=self.catalog),
+            _on_saved,
+        )
+
+    async def action_new_session(self) -> None:
+        """Create a new OpenCode session and clear conversation widgets."""
+        try:
+            created = await self.client.create_session()
+            self.session_id = str(created.get("id") or "")
+        except Exception:
+            pass
+
+        self._part_types.clear()
+        self._text_widgets.clear()
+        self._reasoning_widgets.clear()
+        self._tool_widgets.clear()
+        self._user_message_ids.clear()
+
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        for child in list(scroll.children):
+            if child.id != "phanos-banner":
+                await child.remove()
+
+        self._set_busy_state(False)
+        self._append_system_notice(f"✦ Nouvelle session initialisée ({self.session_id})")
+
+    async def action_interrupt_generation(self) -> None:
+        """Interrupt active generation when `esc` is pressed."""
+        if self.is_busy and self.session_id:
+            await self.client.abort_session(self.session_id)
+            self._set_busy_state(False)
+            self._append_system_notice("⏹ Exécution interrompue par l'utilisateur (esc).")
+
+    def action_toggle_tool_details(self) -> None:
+        """Toggle collapsed/expanded output on all Claude Code tool widgets (`ctrl+o`)."""
+        widgets = list(self.query(ClaudeToolWidget))
+        if not widgets:
+            return
+        target_state = not widgets[-1].expanded
+        for w in widgets:
+            w.expanded = target_state
+            w._render_tool()
+
+    async def action_quit_or_interrupt(self) -> None:
+        if self.is_busy and self.session_id:
+            await self.action_interrupt_generation()
+        else:
+            await self.action_quit()
+
+    async def _consume_sse_events(self) -> None:
+        """Listen to `/global/event` SSE stream and update Claude Code tool & message widgets in real time."""
+        async for event in self.client.stream_events():
+            payload = event.get("payload") or {}
+            etype = str(payload.get("type") or "")
+            props = payload.get("properties") or {}
+
+            if etype == "message.updated":
+                info = props.get("info") or {}
+                if info.get("sessionID") != self.session_id:
+                    continue
+                msg_id = str(info.get("id") or "")
+                role = str(info.get("role") or "")
+                if role == "user" and msg_id:
+                    self._user_message_ids.add(msg_id)
+                elif role == "assistant":
+                    tokens = info.get("tokens") or {}
+                    out_tok = int(tokens.get("output", 0) or 0)
+                    if out_tok > 0:
+                        self.query_one("#claude-spinner", ClaudeStarSpinner).tokens_count = out_tok
+                    err = info.get("error")
+                    if err:
+                        err_msg = err.get("data", {}).get("message") if isinstance(err, dict) else str(err)
+                        self._append_system_notice(f"✗ Erreur modèle : {err_msg or err}", is_error=True)
+                        self._set_busy_state(False)
+
+            elif etype == "message.part.updated":
+                part = props.get("part") or {}
+                part_sid = str(props.get("sessionID") or part.get("sessionID") or "")
+                if part_sid != self.session_id:
+                    continue
+                msg_id = str(part.get("messageID") or props.get("messageID") or "")
+                if msg_id in self._user_message_ids:
+                    continue
+
+                part_id = str(part.get("id") or "")
+                ptype = str(part.get("type") or "")
+                if part_id and ptype:
+                    self._part_types[part_id] = ptype
+
+                await self._handle_part_updated(part_id, ptype, part)
+
+            elif etype == "message.part.delta":
+                if props.get("sessionID") != self.session_id:
+                    continue
+                msg_id = str(props.get("messageID") or "")
+                if msg_id in self._user_message_ids:
+                    continue
+                part_id = str(props.get("partID") or "")
+                field = str(props.get("field") or "")
+                delta = str(props.get("delta") or "")
+                if field == "text" and delta:
+                    await self._handle_part_delta(part_id, delta)
+
+            elif etype == "session.status":
+                if props.get("sessionID") != self.session_id:
+                    continue
+                status_obj = props.get("status") or {}
+                stype = str(status_obj.get("type") or "")
+                if stype == "busy":
+                    if not self.is_busy:
+                        self._set_busy_state(True)
+                elif stype == "idle":
+                    self._set_busy_state(False)
+
+            elif etype == "permission.asked":
+                if props.get("sessionID") != self.session_id:
+                    continue
+                req_id = str(props.get("id") or "")
+                if req_id:
+                    self._prompt_permission(req_id, props)
+
+    async def _handle_part_updated(self, part_id: str, ptype: str, part: dict[str, Any]) -> None:
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        spinner = self.query_one("#claude-spinner", ClaudeStarSpinner)
+
+        if ptype == "tool":
+            call_id = str(part.get("callID") or part_id)
+            tool_name = str(part.get("tool") or "tool")
+            state = part.get("state") or {}
+            status = str(state.get("status") or "pending")
+
+            if status in ("pending", "running"):
+                spinner.custom_status = f"Running {tool_name}…"
+            else:
+                spinner.custom_status = ""
+
+            if call_id in self._tool_widgets:
+                self._tool_widgets[call_id].update_from_part(part)
+            else:
+                widget = ClaudeToolWidget(
+                    call_id=call_id,
+                    tool_name=tool_name,
+                    tool_input=state.get("input") if isinstance(state.get("input"), dict) else {},
+                    status=status,
+                    output=str(state.get("output") or ""),
+                    error=str(state.get("error") or ""),
+                    title=str(state.get("title") or ""),
+                    metadata=state.get("metadata") if isinstance(state.get("metadata"), dict) else {},
+                )
+                self._tool_widgets[call_id] = widget
+                await scroll.mount(widget)
+            self._scroll_to_bottom()
+
+        elif ptype == "reasoning":
+            text_val = str(part.get("text") or "")
+            if part_id in self._reasoning_widgets:
+                if text_val:
+                    self._reasoning_widgets[part_id].set_text(text_val)
+            elif text_val.strip():
+                rw = ReasoningWidget(part_id=part_id, initial_text=text_val)
+                self._reasoning_widgets[part_id] = rw
+                await scroll.mount(rw)
+            self._scroll_to_bottom()
+
+        elif ptype == "text":
+            text_val = str(part.get("text") or "")
+            if part_id in self._text_widgets:
+                if text_val:
+                    self._text_widgets[part_id].set_text(text_val)
+            elif text_val.strip():
+                tw = AssistantTextWidget(part_id=part_id, initial_text=text_val)
+                self._text_widgets[part_id] = tw
+                await scroll.mount(tw)
+            self._scroll_to_bottom()
+
+    async def _handle_part_delta(self, part_id: str, delta: str) -> None:
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        ptype = self._part_types.get(part_id, "text")
+
+        if ptype == "reasoning":
+            if part_id in self._reasoning_widgets:
+                self._reasoning_widgets[part_id].append_delta(delta)
+            else:
+                rw = ReasoningWidget(part_id=part_id, initial_text=delta)
+                self._reasoning_widgets[part_id] = rw
+                await scroll.mount(rw)
+        else:
+            if part_id in self._text_widgets:
+                self._text_widgets[part_id].append_delta(delta)
+            else:
+                tw = AssistantTextWidget(part_id=part_id, initial_text=delta)
+                self._text_widgets[part_id] = tw
+                await scroll.mount(tw)
+
+        self._scroll_to_bottom()
+
+    def _prompt_permission(self, request_id: str, props: dict[str, Any]) -> None:
+        async def _send_reply(decision: str | None) -> None:
+            await self.client.reply_permission(request_id, decision or "reject")
+
+        self.push_screen(
+            PermissionModal(props),
+            lambda dec: asyncio.create_task(_send_reply(dec)),
+        )

@@ -1,0 +1,203 @@
+/* Phanos CLI Textual Stylesheet — Obsidian & Gold Flame Palette */
+
+Screen {
+    background: #151412;
+    color: #F4ECE1;
+}
+
+#main-scroll {
+    height: 1fr;
+    padding: 1 2;
+    scrollbar-color: #FFC247 #201E1B;
+    scrollbar-size-vertical: 1;
+}
+
+PhanosBanner {
+    height: auto;
+    margin-bottom: 1;
+    padding: 1 2;
+    background: #1D1B18;
+    border: round #FFC247;
+}
+
+#banner-row {
+    height: auto;
+    align: left middle;
+}
+
+#banner-phoenix-box {
+    width: 34;
+    height: auto;
+    margin-right: 2;
+    align: center middle;
+}
+
+#petit-phenix {
+    width: 30;
+    height: 4;
+    content-align: center middle;
+}
+
+#banner-phoenix-caption {
+    height: 1;
+    content-align: center middle;
+}
+
+#banner-info-box {
+    width: 1fr;
+    height: auto;
+}
+
+#banner-title {
+    height: 1;
+    margin-bottom: 1;
+}
+
+#banner-meta {
+    height: 1;
+}
+
+#banner-commands {
+    height: 1;
+    margin-top: 1;
+}
+
+.user-msg {
+    height: auto;
+    margin-top: 1;
+    margin-bottom: 1;
+    padding: 0 1;
+    background: #221F1B;
+    border-left: thick #FFC247;
+    color: #F4ECE1;
+}
+
+.reasoning-msg {
+    height: auto;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding: 0 2;
+    color: #8E8474;
+}
+
+.assistant-msg {
+    height: auto;
+    margin-top: 0;
+    margin-bottom: 1;
+    padding: 0 2;
+    color: #F4ECE1;
+}
+
+.system-notice {
+    height: auto;
+    margin-top: 0;
+    margin-bottom: 1;
+    padding: 0 2;
+    color: #D9AE62;
+}
+
+ClaudeToolWidget {
+    height: auto;
+    margin-top: 0;
+    margin-bottom: 1;
+    padding: 0 1;
+}
+
+ClaudeToolWidget:hover {
+    background: #1F1D19;
+}
+
+ClaudeStarSpinner {
+    height: 1;
+    padding: 0 2;
+    background: #151412;
+    display: none;
+}
+
+#bottom-bar {
+    height: auto;
+    padding: 0 2 1 2;
+    background: #151412;
+}
+
+#prompt-container {
+    height: auto;
+    background: #1D1B18;
+    border: round #D9AE62;
+    padding: 0 1;
+}
+
+#prompt-container:focus-within {
+    border: round #FFC247;
+}
+
+#prompt-prefix {
+    width: 3;
+    height: 1;
+    padding-top: 0;
+    color: #FFC247;
+    text-style: bold;
+}
+
+#prompt-input {
+    width: 1fr;
+    border: none;
+    background: #1D1B18;
+    color: #F4ECE1;
+}
+
+#status-footer {
+    height: 1;
+    padding: 0 1;
+    color: #8E8474;
+}
+
+/* Modal Styling */
+ModelSelectModal, ProviderManagerModal, PermissionModal {
+    align: center middle;
+    background: rgba(15, 14, 12, 0.78);
+}
+
+#modal-dialog {
+    width: 88%;
+    max-width: 108;
+    height: auto;
+    max-height: 85%;
+    padding: 1 2;
+    background: #1D1B18;
+    border: double #FFC247;
+}
+
+#modal-title {
+    text-style: bold;
+    color: #FFC247;
+    margin-bottom: 1;
+}
+
+#modal-subtitle {
+    color: #9E9484;
+    margin-bottom: 1;
+}
+
+#model-filter-input, #prov-id-input, #prov-key-input, #prov-url-input {
+    margin-bottom: 1;
+    background: #151412;
+    border: tall #5E584F;
+    color: #F4ECE1;
+}
+
+#model-option-list {
+    height: 18;
+    background: #151412;
+    border: round #5E584F;
+}
+
+#modal-buttons {
+    height: auto;
+    margin-top: 1;
+    align: right middle;
+}
+
+#modal-buttons Button {
+    margin-left: 1;
+}

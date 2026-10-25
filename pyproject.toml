@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "phanos-cli"
+version = "0.1.0"
+description = "Phanos CLI — Agent de code IA propulsé par OpenCode Core, TUI Textual avec Phénix Braille mobile (style Mistral Vibe) et affichage d'outils temps réel (style Claude Code)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "textual>=0.80.0",
+    "httpx>=0.27.0",
+    "rich>=13.7.0",
+]
+
+[project.scripts]
+phanos = "phanos.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["phanos"]
