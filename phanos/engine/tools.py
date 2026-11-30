@@ -1,0 +1,529 @@
+"""Registre d'outils de l'agent Phanos.
+
+Chaque outil expose un schéma JSON (format « function calling » OpenAI), une clé de
+permission et une coroutine `run(args, ctx)`. Les noms et paramètres (`filePath`,
+`oldString`, `newString`, `replaceAll`, …) suivent les conventions des agents de code
+existants pour que les modèles les utilisent sans friction.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import difflib
+import fnmatch
+import html
+import os
+import re
+import shutil
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+MAX_OUTPUT_CHARS = 30_000
+READ_DEFAULT_LIMIT = 2000
+MAX_LINE_CHARS = 2000
+IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next",
+                ".mypy_cache", ".pytest_cache", ".ruff_cache", "target", ".idea", ".cache"}
+
+
+class ToolError(Exception):
+    """Erreur renvoyée au modèle (il peut corriger et réessayer)."""
+
+
+class PermissionDenied(ToolError):
+    pass
+
+
+@dataclass
+class ToolResult:
+    output: str
+    title: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ToolContext:
+    project_dir: str
+    session_id: str
+    call_id: str
+    agent: str
+    abort: asyncio.Event
+    ask: Callable[[str, list[str], dict[str, Any]], Awaitable[None]]
+    update: Callable[[dict[str, Any]], None]
+    read_files: set[str]
+    todos: list[dict[str, Any]]
+    run_subagent: Callable[[str, str, str], Awaitable[str]] | None = None
+
+    def resolve(self, path: str) -> Path:
+        p = Path(os.path.expanduser(path or "."))
+        if not p.is_absolute():
+            p = Path(self.project_dir) / p
+        return p.resolve()
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    run: Callable[[dict[str, Any], ToolContext], Awaitable[ToolResult]]
+
+    def schema(self) -> dict[str, Any]:
+        return {"type": "function", "function": {
+            "name": self.name, "description": self.description, "parameters": self.parameters}}
+
+
+def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
+def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    head = text[: limit // 2]
+    tail = text[-limit // 2:]
+    return f"{head}\n\n… [{len(text) - limit} caractères tronqués] …\n\n{tail}"
+
+
+def _unified_diff(path: str, before: str, after: str) -> str:
+    return "".join(difflib.unified_diff(
+        before.splitlines(keepends=True), after.splitlines(keepends=True),
+        fromfile=f"a/{path}", tofile=f"b/{path}", n=3))
+
+
+def _rel(ctx: ToolContext, p: Path) -> str:
+    try:
+        return str(p.relative_to(ctx.project_dir))
+    except ValueError:
+        return str(p)
+
+
+# ---------------------------------------------------------------------------- bash
+async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    command = str(args.get("command") or "").strip()
+    if not command:
+        raise ToolError("Le paramètre `command` est requis.")
+    timeout_ms = min(int(args.get("timeout") or 120_000), 600_000)
+    await ctx.ask("bash", [command], {"command": command, "description": args.get("description", "")})
+
+    proc = await asyncio.create_subprocess_shell(
+        command, cwd=ctx.project_dir, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        stdin=asyncio.subprocess.DEVNULL, start_new_session=True,
+        env={**os.environ, "PHANOS": "1", "GIT_PAGER": "cat", "PAGER": "cat"},
+    )
+    chunks: list[str] = []
+
+    async def pump() -> None:
+        assert proc.stdout is not None
+        while True:
+            data = await proc.stdout.read(4096)
+            if not data:
+                break
+            chunks.append(data.decode("utf-8", "replace"))
+            ctx.update({"output": _truncate("".join(chunks), 8000)})
+
+    pump_task = asyncio.create_task(pump())
+    abort_task = asyncio.create_task(ctx.abort.wait())
+    done, _ = await asyncio.wait({pump_task, abort_task}, timeout=timeout_ms / 1000,
+                                 return_when=asyncio.FIRST_COMPLETED)
+    note = ""
+    if pump_task not in done:
+        note = "\n[commande interrompue]" if abort_task in done else f"\n[délai dépassé après {timeout_ms} ms]"
+        try:
+            os.killpg(proc.pid, 9)
+        except (ProcessLookupError, PermissionError):
+            pass
+        pump_task.cancel()
+    abort_task.cancel()
+    code = await proc.wait()
+    out = _truncate("".join(chunks)).rstrip() + note
+    if code not in (0, None) and not note:
+        out += f"\n[code de sortie {code}]"
+    return ToolResult(out or "(aucune sortie)", title=str(args.get("description") or command)[:80],
+                      metadata={"output": _truncate(out, 8000), "exit": code})
+
+
+# ---------------------------------------------------------------------------- read
+async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    path = ctx.resolve(str(args.get("filePath") or ""))
+    if not path.exists():
+        siblings = [p.name for p in path.parent.iterdir()] if path.parent.is_dir() else []
+        close = difflib.get_close_matches(path.name, siblings, n=3)
+        hint = f" Vouliez-vous dire : {', '.join(close)} ?" if close else ""
+        raise ToolError(f"Fichier introuvable : {path}.{hint}")
+    if path.is_dir():
+        raise ToolError(f"{path} est un dossier. Utilisez l'outil `list`.")
+    raw = path.read_bytes()
+    if b"\x00" in raw[:8000]:
+        raise ToolError(f"{path} semble binaire ({len(raw)} octets) : lecture refusée.")
+    lines = raw.decode("utf-8", "replace").splitlines()
+    offset = max(int(args.get("offset") or 1), 1)
+    limit = int(args.get("limit") or READ_DEFAULT_LIMIT)
+    window = lines[offset - 1: offset - 1 + limit]
+    body = "\n".join(
+        f"{i:>6}\t{ln if len(ln) <= MAX_LINE_CHARS else ln[:MAX_LINE_CHARS] + '…'}"
+        for i, ln in enumerate(window, start=offset)
+    )
+    end = offset - 1 + len(window)
+    if end < len(lines):
+        body += f"\n\n[Fichier tronqué : {len(lines)} lignes au total. Poursuivre avec offset={end + 1}]"
+    ctx.read_files.add(str(path))
+    return ToolResult(body or "(fichier vide)", title=_rel(ctx, path),
+                      metadata={"lines": len(window), "total": len(lines)})
+
+
+# ---------------------------------------------------------------------------- write
+async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    path = ctx.resolve(str(args.get("filePath") or ""))
+    content = str(args.get("content") if args.get("content") is not None else "")
+    existed = path.exists()
+    if existed and str(path) not in ctx.read_files:
+        raise ToolError(f"Lisez d'abord {path} avec `read` avant de l'écraser.")
+    before = path.read_text(encoding="utf-8", errors="replace") if existed else ""
+    diff = _unified_diff(_rel(ctx, path), before, content)
+    await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    ctx.read_files.add(str(path))
+    verb = "Fichier remplacé" if existed else "Fichier créé"
+    return ToolResult(f"{verb} : {path} ({len(content.splitlines())} lignes)", title=_rel(ctx, path),
+                      metadata={"diff": diff, "created": not existed})
+
+
+# ---------------------------------------------------------------------------- edit
+def _find_exact(content: str, old: str) -> list[tuple[int, int]]:
+    spans, start = [], 0
+    while (idx := content.find(old, start)) != -1:
+        spans.append((idx, idx + len(old)))
+        start = idx + max(len(old), 1)
+    return spans
+
+
+def _line_spans(content: str) -> list[tuple[int, int, str]]:
+    spans, pos = [], 0
+    for line in content.splitlines(keepends=True):
+        spans.append((pos, pos + len(line), line.rstrip("\r\n")))
+        pos += len(line)
+    return spans
+
+
+def _find_by_lines(content: str, old: str, norm: Callable[[str], str]) -> list[tuple[int, int]]:
+    """Correspondance ligne à ligne après normalisation (espaces de fin, indentation…)."""
+    target = [norm(ln) for ln in old.strip("\n").splitlines()]
+    if not target or not any(target):
+        return []
+    lines = _line_spans(content)
+    out = []
+    for i in range(len(lines) - len(target) + 1):
+        if all(norm(lines[i + k][2]) == target[k] for k in range(len(target))):
+            last = lines[i + len(target) - 1]
+            end = last[0] + len(last[2])
+            out.append((lines[i][0], end))
+    return out
+
+
+def _reindent(new: str, old: str, matched: str) -> str:
+    """Applique à `new` le décalage d'indentation constaté entre `old` et le texte trouvé."""
+    def indent(s: str) -> str:
+        for ln in s.splitlines():
+            if ln.strip():
+                return ln[: len(ln) - len(ln.lstrip())]
+        return ""
+    src, dst = indent(old), indent(matched)
+    if src == dst:
+        return new
+    out = []
+    for ln in new.splitlines():
+        out.append(dst + ln[len(src):] if ln.startswith(src) else ln)
+    return "\n".join(out)
+
+
+REPLACERS: list[tuple[str, Callable[[str], str]]] = [
+    ("fin de ligne", lambda s: s.rstrip()),
+    ("indentation", lambda s: s.strip()),
+    ("espaces", lambda s: re.sub(r"\s+", " ", s).strip()),
+]
+
+
+async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    path = ctx.resolve(str(args.get("filePath") or ""))
+    old = str(args.get("oldString") if args.get("oldString") is not None else "")
+    new = str(args.get("newString") if args.get("newString") is not None else "")
+    replace_all = bool(args.get("replaceAll"))
+    if old == new:
+        raise ToolError("`oldString` et `newString` sont identiques : aucune modification.")
+
+    if old == "":  # création via edit
+        if path.exists() and path.read_text(encoding="utf-8", errors="replace").strip():
+            raise ToolError("`oldString` vide n'est autorisé que pour créer un fichier inexistant ou vide.")
+        ctx.read_files.add(str(path))
+        return await _write({"filePath": str(path), "content": new}, ctx)
+
+    if not path.is_file():
+        raise ToolError(f"Fichier introuvable : {path}")
+    if str(path) not in ctx.read_files:
+        raise ToolError(f"Lisez d'abord {path} avec `read` avant de le modifier.")
+    content = path.read_text(encoding="utf-8", errors="replace")
+
+    spans = _find_exact(content, old)
+    strategy = "exacte"
+    replacement = new
+    if not spans:
+        for label, norm in REPLACERS:
+            spans = _find_by_lines(content, old, norm)
+            if spans:
+                strategy = label
+                replacement = _reindent(new, old, content[spans[0][0]:spans[0][1]])
+                break
+    if not spans:
+        if new and new in content:
+            raise ToolError("`oldString` introuvable, mais `newString` est déjà présent : la modification semble déjà appliquée.")
+        raise ToolError("`oldString` introuvable dans le fichier. Relisez le fichier et copiez le texte exact.")
+    if len(spans) > 1 and not replace_all:
+        raise ToolError(f"`oldString` apparaît {len(spans)} fois. Ajoutez du contexte pour le rendre unique "
+                        "ou passez `replaceAll: true`.")
+
+    updated = content
+    for start, end in reversed(spans if replace_all else spans[:1]):
+        updated = updated[:start] + replacement + updated[end:]
+    diff = _unified_diff(_rel(ctx, path), content, updated)
+    await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
+    path.write_text(updated, encoding="utf-8")
+    n = len(spans) if replace_all else 1
+    note = "" if strategy == "exacte" else f" (correspondance tolérante : {strategy})"
+    return ToolResult(f"{path} modifié : {n} remplacement(s){note}.", title=_rel(ctx, path),
+                      metadata={"diff": diff, "replacements": n, "strategy": strategy})
+
+
+# ---------------------------------------------------------------------------- recherche
+def _walk(root: Path):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not d.startswith(".")]
+        for name in filenames:
+            yield Path(dirpath) / name
+
+
+async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    pattern = str(args.get("pattern") or "")
+    root = ctx.resolve(str(args.get("path") or "."))
+    if not pattern:
+        raise ToolError("Le paramètre `pattern` est requis.")
+
+    def run() -> list[Path]:
+        pat = pattern if "/" in pattern or pattern.startswith("**") else f"**/{pattern}"
+        hits = [p for p in _walk(root) if fnmatch.fnmatch(str(p.relative_to(root)), pat)
+                or fnmatch.fnmatch(p.name, pattern)]
+        hits.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+        return hits
+
+    hits = await asyncio.to_thread(run)
+    shown = hits[:100]
+    out = "\n".join(str(p) for p in shown) or "Aucun fichier trouvé."
+    if len(hits) > 100:
+        out += f"\n\n[{len(hits) - 100} résultats supplémentaires : affinez le motif]"
+    return ToolResult(out, title=pattern, metadata={"count": len(hits)})
+
+
+async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    pattern = str(args.get("pattern") or "")
+    root = ctx.resolve(str(args.get("path") or "."))
+    include = str(args.get("include") or "")
+    if not pattern:
+        raise ToolError("Le paramètre `pattern` est requis.")
+    rg = shutil.which("rg")
+    if rg:
+        cmd = [rg, "-n", "--no-heading", "--color=never", "-M", "400", "--max-count", "50"]
+        if include:
+            cmd += ["--glob", include]
+        cmd += ["-e", pattern, str(root)]
+        proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.PIPE)
+        stdout, stderr = await proc.communicate()
+        if proc.returncode == 2:
+            raise ToolError(stderr.decode("utf-8", "replace").strip() or "Erreur ripgrep")
+        lines = stdout.decode("utf-8", "replace").splitlines()
+    else:
+        try:
+            rx = re.compile(pattern)
+        except re.error as exc:
+            raise ToolError(f"Expression régulière invalide : {exc}") from exc
+
+        def run() -> list[str]:
+            res = []
+            for p in _walk(root):
+                if include and not fnmatch.fnmatch(p.name, include):
+                    continue
+                try:
+                    for i, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                        if rx.search(ln):
+                            res.append(f"{p}:{i}:{ln[:400]}")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                if len(res) > 400:
+                    break
+            return res
+        lines = await asyncio.to_thread(run)
+    total = len(lines)
+    out = "\n".join(lines[:200]) or "Aucune correspondance."
+    if total > 200:
+        out += f"\n\n[{total - 200} correspondances supplémentaires : précisez le motif ou `include`]"
+    return ToolResult(out, title=pattern, metadata={"matches": total})
+
+
+async def _list(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    root = ctx.resolve(str(args.get("path") or "."))
+    if not root.is_dir():
+        raise ToolError(f"Dossier introuvable : {root}")
+    extra_ignore = [str(x) for x in (args.get("ignore") or [])]
+    lines: list[str] = [f"{root}/"]
+    count = 0
+
+    def rec(d: Path, depth: int) -> None:
+        nonlocal count
+        try:
+            entries = sorted(d.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+        except OSError:
+            return
+        for p in entries:
+            if p.name in IGNORED_DIRS or any(fnmatch.fnmatch(p.name, g) for g in extra_ignore):
+                continue
+            if count >= 300:
+                return
+            count += 1
+            lines.append("  " * depth + ("- " + p.name + ("/" if p.is_dir() else "")))
+            if p.is_dir() and depth < 3:
+                rec(p, depth + 1)
+
+    await asyncio.to_thread(rec, root, 1)
+    if count >= 300:
+        lines.append("[liste tronquée à 300 entrées]")
+    return ToolResult("\n".join(lines), title=_rel(ctx, root), metadata={"count": count})
+
+
+# ---------------------------------------------------------------------------- todo
+async def _todowrite(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    todos = args.get("todos")
+    if not isinstance(todos, list):
+        raise ToolError("`todos` doit être une liste.")
+    clean = []
+    for i, t in enumerate(todos):
+        if not isinstance(t, dict) or not t.get("content"):
+            continue
+        clean.append({"id": str(t.get("id") or i + 1), "content": str(t["content"]),
+                      "status": str(t.get("status") or "pending"), "priority": str(t.get("priority") or "medium")})
+    ctx.todos[:] = clean
+    remaining = sum(1 for t in clean if t["status"] not in ("completed", "cancelled"))
+    marks = {"completed": "☒", "in_progress": "◐", "cancelled": "⊘"}
+    out = "\n".join(f"{marks.get(t['status'], '☐')} {t['content']}" for t in clean)
+    return ToolResult(out or "(liste vide)", title=f"{remaining} tâche(s) restante(s)", metadata={"todos": clean})
+
+
+async def _todoread(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    return await _todowrite({"todos": list(ctx.todos)}, ctx)
+
+
+# ---------------------------------------------------------------------------- webfetch
+def _html_to_text(raw: str) -> str:
+    raw = re.sub(r"(?is)<(script|style|noscript|svg).*?</\1>", "", raw)
+    raw = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</h[1-6]>", "\n", raw)
+    raw = re.sub(r"(?i)<li[^>]*>", "- ", raw)
+    raw = re.sub(r"<[^>]+>", "", raw)
+    raw = html.unescape(raw)
+    return re.sub(r"\n\s*\n+", "\n\n", raw).strip()
+
+
+async def _webfetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    url = str(args.get("url") or "")
+    if not url.startswith(("http://", "https://")):
+        raise ToolError("L'URL doit commencer par http:// ou https://")
+    fmt = str(args.get("format") or "text")
+    await ctx.ask("webfetch", [url], {"url": url})
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http:
+        resp = await http.get(url, headers={"User-Agent": "phanos-agent"})
+    if resp.status_code >= 400:
+        raise ToolError(f"HTTP {resp.status_code} pour {url}")
+    body = resp.text
+    if fmt != "html" and "html" in resp.headers.get("content-type", ""):
+        body = _html_to_text(body)
+    return ToolResult(_truncate(body, 50_000), title=url, metadata={"status": resp.status_code})
+
+
+# ---------------------------------------------------------------------------- task
+async def _task(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    if ctx.run_subagent is None:
+        raise ToolError("Les sous-agents ne sont pas disponibles ici.")
+    prompt = str(args.get("prompt") or "")
+    if not prompt:
+        raise ToolError("Le paramètre `prompt` est requis.")
+    agent = str(args.get("subagent_type") or "general")
+    result = await ctx.run_subagent(agent, str(args.get("description") or "sous-tâche"), prompt)
+    return ToolResult(result, title=str(args.get("description") or agent))
+
+
+# ---------------------------------------------------------------------------- registre
+TOOLS: dict[str, Tool] = {t.name: t for t in [
+    Tool("bash",
+         "Exécute une commande shell dans le dossier du projet et renvoie sa sortie (stdout+stderr). "
+         "Préférez les outils dédiés (read, grep, glob, edit) aux équivalents shell. "
+         "Utilisez des chemins absolus plutôt que `cd`. Délai par défaut 120 s, maximum 600 s.",
+         _obj({"command": {"type": "string", "description": "Commande à exécuter"},
+               "description": {"type": "string", "description": "Ce que fait la commande, en 5 à 10 mots"},
+               "timeout": {"type": "integer", "description": "Délai en millisecondes (max 600000)"}},
+              ["command", "description"]), _bash),
+    Tool("read",
+         "Lit un fichier texte et renvoie ses lignes numérotées. Par défaut jusqu'à 2000 lignes ; "
+         "utilisez `offset` (1 = première ligne) et `limit` pour les gros fichiers. "
+         "Un fichier doit être lu avant d'être modifié.",
+         _obj({"filePath": {"type": "string", "description": "Chemin du fichier (absolu de préférence)"},
+               "offset": {"type": "integer", "description": "Ligne de départ (1-indexée)"},
+               "limit": {"type": "integer", "description": "Nombre de lignes à lire"}},
+              ["filePath"]), _read),
+    Tool("write",
+         "Crée un fichier ou remplace entièrement son contenu. Pour une modification ciblée, "
+         "préférez `edit`. Un fichier existant doit d'abord être lu avec `read`.",
+         _obj({"filePath": {"type": "string"}, "content": {"type": "string"}}, ["filePath", "content"]), _write),
+    Tool("edit",
+         "Remplace le texte exact `oldString` par `newString` dans un fichier déjà lu. "
+         "`oldString` doit être unique sauf si `replaceAll` vaut true ; ajoutez du contexte sinon. "
+         "Copiez le texte tel qu'il apparaît, sans les numéros de ligne de `read`.",
+         _obj({"filePath": {"type": "string"},
+               "oldString": {"type": "string", "description": "Texte exact à remplacer"},
+               "newString": {"type": "string", "description": "Texte de remplacement (différent de oldString)"},
+               "replaceAll": {"type": "boolean", "description": "Remplacer toutes les occurrences"}},
+              ["filePath", "oldString", "newString"]), _edit),
+    Tool("grep",
+         "Recherche une expression régulière dans le contenu des fichiers (ripgrep). "
+         "Renvoie `chemin:ligne:texte`. Filtrez avec `include` (ex. \"*.py\").",
+         _obj({"pattern": {"type": "string"}, "path": {"type": "string"}, "include": {"type": "string"}},
+              ["pattern"]), _grep),
+    Tool("glob",
+         "Trouve des fichiers par motif glob (ex. \"**/*.ts\"), triés du plus récent au plus ancien.",
+         _obj({"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]), _glob),
+    Tool("list",
+         "Affiche l'arborescence d'un dossier (3 niveaux, dossiers de build ignorés).",
+         _obj({"path": {"type": "string"}, "ignore": {"type": "array", "items": {"type": "string"}}}, []), _list),
+    Tool("todowrite",
+         "Crée ou met à jour la liste de tâches de la session. À utiliser pour tout travail en plusieurs "
+         "étapes : une seule tâche `in_progress` à la fois, marquée `completed` dès qu'elle est finie.",
+         _obj({"todos": {"type": "array", "items": _obj({
+             "content": {"type": "string"},
+             "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "cancelled"]},
+             "priority": {"type": "string", "enum": ["high", "medium", "low"]},
+             "id": {"type": "string"}}, ["content", "status"])}}, ["todos"]), _todowrite),
+    Tool("todoread", "Relit la liste de tâches courante.", _obj({}, []), _todoread),
+    Tool("webfetch",
+         "Télécharge une URL et renvoie son contenu (texte extrait par défaut).",
+         _obj({"url": {"type": "string"}, "format": {"type": "string", "enum": ["text", "html"]}}, ["url"]),
+         _webfetch),
+    Tool("task",
+         "Lance un sous-agent avec son propre contexte pour une tâche autonome (exploration large, "
+         "recherche dans beaucoup de fichiers). Il renvoie uniquement sa conclusion, ce qui économise "
+         "le contexte. Donnez-lui une consigne complète : il ne voit pas la conversation.",
+         _obj({"description": {"type": "string", "description": "Résumé en 3 à 5 mots"},
+               "prompt": {"type": "string", "description": "Consigne complète pour le sous-agent"},
+               "subagent_type": {"type": "string", "enum": ["general", "explore"]}},
+              ["description", "prompt"]), _task),
+]}

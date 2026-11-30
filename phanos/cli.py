@@ -10,7 +10,7 @@ from rich.console import Console
 from rich.text import Text
 
 from phanos import __version__
-from phanos.core.opencode_client import OpenCodeClient
+from phanos.engine import PhanosEngine
 from phanos.core.providers import ModelEntry, ProviderCatalog
 from phanos.ui.app import PhanosApp
 from phanos.ui.widgets.claude_tools.tool_call_widget import (
@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="phanos",
         description=(
             "🔥 Phanos CLI — Agent IA en terminal avec avatar Phénix Braille mobile, "
-            "modèles Promo 0$ gratuits et affichage d'outils en temps réel."
+            "moteur agentique intégré, modèles gratuits et affichage d'outils en temps réel."
         ),
     )
     parser.add_argument(
@@ -40,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-m",
         "--model",
         default=None,
-        help="Modèle initial au format <provider>/<model> (défaut: phanos/big-pickle gratuit)",
+        help="Modèle initial au format <provider>/<model> (défaut : dernier modèle utilisé, sinon un modèle gratuit)",
     )
     parser.add_argument(
         "-p",
@@ -62,15 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reprendre un identifiant de session spécifique (ses_...)",
     )
     parser.add_argument(
-        "--port",
-        type=int,
-        default=None,
-        help="Port du serveur local Phanos",
-    )
-    parser.add_argument(
         "--models",
         action="store_true",
-        help="Lister tous les modèles découverts (🔥 Promo 0$ + Providers connectés) et quitter",
+        help="Lister tous les modèles découverts (providers connectés) et quitter",
     )
     parser.add_argument(
         "--version",
@@ -80,9 +74,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _list_models_cli(project_dir: str, port: int | None) -> int:
+async def _list_models_cli(project_dir: str) -> int:
     console = Console()
-    client = OpenCodeClient(project_dir=project_dir, port=port)
+    client = PhanosEngine(project_dir=project_dir)
     catalog = ProviderCatalog()
     try:
         await client.ensure_server()
@@ -96,11 +90,7 @@ async def _list_models_cli(project_dir: str, port: int | None) -> int:
             f"([#7EC699]{len(catalog.providers)} providers connectés[/], [#F4ECE1]{len(models)} modèles découverts[/])\n"
         )
         for entry in models:
-            badge = (
-                "[bold #151412 on #FFC247] 🔥 PROMO 0$ [/]"
-                if (entry.is_promo_free and entry.provider_id == "phanos")
-                else ("[bold #151412 on #7EC699] FREE [/]" if entry.is_promo_free else f"[#D9AE62][{entry.provider_name}][/]")
-            )
+            badge = "[bold #151412 on #7EC699] GRATUIT [/]" if entry.is_promo_free else f"[#D9AE62][{entry.provider_name}][/]"
             tools = "[#7EC699]🛠 tools[/]" if entry.supports_tool_call else ""
             reason = "[#66D9EF]🧠 reasoning[/]" if entry.supports_reasoning else ""
             console.print(f"  • [bold #F4ECE1]{entry.full_id:<44}[/] {badge} {tools} {reason}")
@@ -113,10 +103,9 @@ async def _run_single_prompt_cli(
     project_dir: str,
     prompt: str,
     model_str: str | None,
-    port: int | None,
 ) -> int:
     console = Console()
-    client = OpenCodeClient(project_dir=project_dir, port=port)
+    client = PhanosEngine(project_dir=project_dir)
     catalog = ProviderCatalog()
     try:
         await client.ensure_server()
@@ -124,16 +113,7 @@ async def _run_single_prompt_cli(
         entry = catalog.find_model(model_str) if model_str else catalog.get_default_model()
         if entry is None and model_str and "/" in model_str:
             pid, mid = model_str.split("/", 1)
-            ui_pid = "phanos" if pid in ("phanos", "opencode") else pid
-            backend_pid = "opencode" if ui_pid == "phanos" else pid
-            entry = ModelEntry(
-                provider_id=ui_pid,
-                provider_name="Phanos" if ui_pid == "phanos" else ui_pid,
-                model_id=mid,
-                display_name=mid,
-                is_promo_free=(ui_pid == "phanos" or mid.endswith("free")),
-                backend_provider_id=backend_pid,
-            )
+            entry = ModelEntry(provider_id=pid, provider_name=pid, model_id=mid, display_name=mid)
         elif entry is None:
             entry = catalog.get_default_model()
 
@@ -142,7 +122,7 @@ async def _run_single_prompt_cli(
 
         console.print(
             f"[bold #FFC247]🔥 Phanos[/] [dim]│[/] [#F4ECE1]{entry.full_id}[/] "
-            f"[dim]│[/] [bold #7EC699]{'PROMO 0$' if entry.is_promo_free else entry.provider_name}[/]"
+            f"[dim]│[/] [bold #7EC699]{'gratuit' if entry.is_promo_free else entry.provider_name}[/]"
         )
 
         printed_tools: set[str] = set()
@@ -231,7 +211,7 @@ def main() -> None:
     project_dir = os.path.abspath(args.project_dir)
 
     if args.models:
-        raise SystemExit(asyncio.run(_list_models_cli(project_dir, args.port)))
+        raise SystemExit(asyncio.run(_list_models_cli(project_dir)))
 
     if args.prompt:
         raise SystemExit(
@@ -240,7 +220,6 @@ def main() -> None:
                     project_dir=project_dir,
                     prompt=args.prompt,
                     model_str=args.model,
-                    port=args.port,
                 )
             )
         )
@@ -250,7 +229,6 @@ def main() -> None:
         initial_model=args.model,
         session_id=args.session,
         continue_last=args.continue_last,
-        port=args.port,
     )
     app.run()
 

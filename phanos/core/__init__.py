@@ -1,6 +1,5 @@
-"""Core engine bridge and provider/model management for Phanos CLI."""
+"""Catalogue de modèles pour la TUI Phanos."""
 
-from phanos.core.opencode_client import OpenCodeClient
 from phanos.core.providers import ModelEntry, ProviderCatalog, ProviderInfo
 
-__all__ = ["OpenCodeClient", "ModelEntry", "ProviderCatalog", "ProviderInfo"]
+__all__ = ["ModelEntry", "ProviderCatalog", "ProviderInfo"]

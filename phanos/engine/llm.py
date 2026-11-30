@@ -1,0 +1,271 @@
+"""Couche LLM : registre de providers + client de streaming « chat completions » compatible OpenAI.
+
+Tous les providers intégrés parlent le dialecte OpenAI (`/models`, `/chat/completions` avec
+`tools` et SSE). Les modèles ne sont jamais inventés : ils sont découverts en direct via
+`GET /models` puis mis en cache quelques heures.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from phanos import __version__
+from phanos.engine.config import Config, data_dir
+
+
+@dataclass
+class ProviderSpec:
+    id: str
+    name: str
+    base_url: str
+    env: list[str] = field(default_factory=list)
+    key_optional: bool = False
+    free_all: bool = False          # offre gratuite pour tous les modèles (ex. Groq)
+    model_filter: tuple[str, ...] = ()  # préfixes retenus lors de la découverte
+    headers: dict[str, str] = field(default_factory=dict)
+    static_models: list[str] = field(default_factory=list)
+
+
+BUILTIN_PROVIDERS: list[ProviderSpec] = [
+    ProviderSpec("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ["OPENROUTER_API_KEY"],
+                 headers={"HTTP-Referer": "https://github.com/TheShellMaster/phanos", "X-Title": "Phanos"}),
+    ProviderSpec("groq", "Groq", "https://api.groq.com/openai/v1", ["GROQ_API_KEY"], free_all=True),
+    ProviderSpec("openai", "OpenAI", "https://api.openai.com/v1", ["OPENAI_API_KEY"],
+                 model_filter=("gpt-", "o1", "o3", "o4", "chatgpt-", "codex")),
+    ProviderSpec("anthropic", "Anthropic", "https://api.anthropic.com/v1", ["ANTHROPIC_API_KEY"]),
+    ProviderSpec("mistral", "Mistral", "https://api.mistral.ai/v1", ["MISTRAL_API_KEY"]),
+    ProviderSpec("deepseek", "DeepSeek", "https://api.deepseek.com/v1", ["DEEPSEEK_API_KEY"]),
+    ProviderSpec("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
+                 ["GEMINI_API_KEY", "GOOGLE_API_KEY"]),
+    ProviderSpec("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", ["NVIDIA_API_KEY"]),
+    ProviderSpec("ollama-cloud", "Ollama Cloud", "https://ollama.com/v1", ["OLLAMA_API_KEY"]),
+    ProviderSpec("ollama", "Ollama (local)", "http://127.0.0.1:11434/v1", ["OLLAMA_LOCAL_KEY"],
+                 key_optional=True, free_all=True),
+]
+
+CACHE_TTL = 6 * 3600
+
+
+@dataclass
+class ModelInfo:
+    provider_id: str
+    id: str
+    name: str
+    free: bool = False
+    context: int = 128000
+    tools: bool = True
+    reasoning: bool = False
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class ProviderRegistry:
+    """Résout les providers actifs (clé disponible) et leurs modèles."""
+
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.models: dict[str, list[ModelInfo]] = {}
+
+    # --- providers --------------------------------------------------------
+    def specs(self) -> dict[str, ProviderSpec]:
+        out = {p.id: p for p in BUILTIN_PROVIDERS}
+        for pid, raw in self.config.custom_providers().items():
+            opts = raw.get("options") or {}
+            out[pid] = ProviderSpec(
+                id=pid,
+                name=str(raw.get("name") or pid),
+                base_url=str(opts.get("baseURL") or raw.get("baseURL") or "").rstrip("/"),
+                env=list(raw.get("env") or []),
+                key_optional=True,
+                static_models=list((raw.get("models") or {}).keys()),
+            )
+        return out
+
+    def key_for(self, spec: ProviderSpec) -> str:
+        return self.config.api_key(spec.id, spec.env)
+
+    def connected(self) -> list[ProviderSpec]:
+        return [s for s in self.specs().values() if s.base_url and (self.key_for(s) or s.key_optional)]
+
+    # --- découverte -------------------------------------------------------
+    def _cache_path(self):
+        return data_dir() / "models-cache.json"
+
+    def _load_cache(self) -> dict[str, Any]:
+        try:
+            return json.loads(self._cache_path().read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    async def refresh(self, force: bool = False) -> None:
+        cache = {} if force else self._load_cache()
+        now = time.time()
+        results: dict[str, list[ModelInfo]] = {}
+
+        async def one(spec: ProviderSpec) -> None:
+            hit = cache.get(spec.id)
+            if hit and now - float(hit.get("at", 0)) < CACHE_TTL:
+                results[spec.id] = [ModelInfo(**m) for m in hit["models"]]
+                return
+            try:
+                results[spec.id] = await self._discover(spec)
+            except Exception:
+                if hit:  # cache périmé mieux que rien
+                    results[spec.id] = [ModelInfo(**m) for m in hit["models"]]
+                elif spec.static_models:
+                    results[spec.id] = [ModelInfo(spec.id, m, m) for m in spec.static_models]
+
+        await asyncio.gather(*(one(s) for s in self.connected()))
+        self.models = {k: v for k, v in results.items() if v}
+        try:
+            payload = {
+                pid: {"at": cache.get(pid, {}).get("at", now) if pid in cache else now,
+                      "models": [m.__dict__ for m in ms]}
+                for pid, ms in self.models.items()
+            }
+            self._cache_path().parent.mkdir(parents=True, exist_ok=True)
+            self._cache_path().write_text(json.dumps(payload), encoding="utf-8")
+        except OSError:
+            pass
+
+    async def _discover(self, spec: ProviderSpec) -> list[ModelInfo]:
+        headers = self._headers(spec)
+        async with httpx.AsyncClient(timeout=8.0) as http:
+            resp = await http.get(f"{spec.base_url}/models", headers=headers)
+            resp.raise_for_status()
+            payload = resp.json()
+        items = payload.get("data") if isinstance(payload, dict) else payload
+        out: list[ModelInfo] = []
+        for item in items or []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            mid = str(item["id"])
+            if spec.model_filter and not mid.startswith(spec.model_filter):
+                continue
+            pricing = item.get("pricing") or {}
+            free = spec.free_all or mid.endswith(":free") or (
+                str(pricing.get("prompt", "x")) == "0" and str(pricing.get("completion", "x")) == "0"
+            )
+            params = item.get("supported_parameters")
+            tools = ("tools" in params) if isinstance(params, list) else True
+            reasoning = ("reasoning" in params) if isinstance(params, list) else False
+            ctx = int(item.get("context_length") or item.get("context_window") or 128000)
+            out.append(ModelInfo(spec.id, mid, str(item.get("name") or mid), free, ctx, tools, reasoning))
+        out.sort(key=lambda m: (not m.free, m.id))
+        return out
+
+    def _headers(self, spec: ProviderSpec) -> dict[str, str]:
+        headers = {"Accept": "application/json", "User-Agent": f"phanos/{__version__}", **spec.headers}
+        key = self.key_for(spec)
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        if spec.id == "anthropic" and key:
+            headers["x-api-key"] = key
+            headers["anthropic-version"] = "2023-06-01"
+        return headers
+
+    def find(self, provider_id: str, model_id: str) -> ModelInfo | None:
+        for m in self.models.get(provider_id, []):
+            if m.id == model_id:
+                return m
+        return None
+
+    # --- génération -------------------------------------------------------
+    async def stream_chat(
+        self,
+        provider_id: str,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float | None = None,
+    ) -> AsyncIterator[tuple[str, Any]]:
+        """Produit `("text", str)`, `("reasoning", str)`, `("tool_call", dict)`, `("usage", dict)`, `("finish", str)`."""
+        spec = self.specs().get(provider_id)
+        if spec is None:
+            raise LLMError(f"Provider inconnu : {provider_id}")
+        if not self.key_for(spec) and not spec.key_optional:
+            raise LLMError(f"Aucune clé API pour {spec.name}. Utilisez /provider.")
+
+        body: dict[str, Any] = {"model": model_id, "messages": messages, "stream": True,
+                                "stream_options": {"include_usage": True}}
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+        if temperature is not None:
+            body["temperature"] = temperature
+
+        calls: dict[int, dict[str, Any]] = {}
+        finish = "stop"
+        timeout = httpx.Timeout(300.0, connect=15.0)
+        async with httpx.AsyncClient(timeout=timeout) as http:
+            for attempt in range(3):
+                async with http.stream("POST", f"{spec.base_url}/chat/completions",
+                                       headers=self._headers(spec), json=body) as resp:
+                    if resp.status_code >= 400:
+                        detail = (await resp.aread()).decode("utf-8", "ignore")[:600]
+                        if resp.status_code == 400 and "stream_options" in body and attempt == 0:
+                            body.pop("stream_options")
+                            continue
+                        if resp.status_code in (429, 500, 502, 503) and attempt < 2:
+                            await asyncio.sleep(2 * (attempt + 1))
+                            continue
+                        raise LLMError(f"{spec.name} HTTP {resp.status_code} : {_error_message(detail)}")
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if not raw or raw == "[DONE]":
+                            continue
+                        try:
+                            chunk = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+                        if chunk.get("error"):
+                            raise LLMError(_error_message(json.dumps(chunk["error"])))
+                        if chunk.get("usage"):
+                            yield ("usage", chunk["usage"])
+                        for choice in chunk.get("choices") or []:
+                            delta = choice.get("delta") or {}
+                            reason = delta.get("reasoning") or delta.get("reasoning_content")
+                            if reason:
+                                yield ("reasoning", str(reason))
+                            if delta.get("content"):
+                                yield ("text", str(delta["content"]))
+                            for tc in delta.get("tool_calls") or []:
+                                slot = calls.setdefault(int(tc.get("index", 0)), {"id": "", "name": "", "arguments": ""})
+                                if tc.get("id"):
+                                    slot["id"] = tc["id"]
+                                fn = tc.get("function") or {}
+                                if fn.get("name"):
+                                    slot["name"] += fn["name"]
+                                if fn.get("arguments"):
+                                    slot["arguments"] += fn["arguments"]
+                            if choice.get("finish_reason"):
+                                finish = str(choice["finish_reason"])
+                    break
+        for idx in sorted(calls):
+            call = calls[idx]
+            if not call["id"]:
+                call["id"] = f"call_{idx}_{int(time.time() * 1000)}"
+            yield ("tool_call", call)
+        yield ("finish", "tool_calls" if calls else finish)
+
+
+def _error_message(raw: str) -> str:
+    try:
+        data = json.loads(raw)
+        err = data.get("error", data) if isinstance(data, dict) else data
+        if isinstance(err, dict):
+            return str(err.get("message") or err)
+        return str(err)
+    except (json.JSONDecodeError, AttributeError):
+        return raw.strip() or "erreur inconnue"

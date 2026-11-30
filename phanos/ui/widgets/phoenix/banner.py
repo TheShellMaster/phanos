@@ -17,7 +17,7 @@ from phanos.ui.widgets.phoenix.petit_phenix import PetitPhenix
 class PhanosBanner(Static):
     """Top welcome banner combining the animated/movable `PetitPhenix` and session telemetry."""
 
-    active_model: reactive[str] = reactive("phanos/big-pickle")
+    active_model: reactive[str] = reactive("…")
     is_promo_free: reactive[bool] = reactive(True)
     providers_count: reactive[int] = reactive(4)
     models_count: reactive[int] = reactive(9)
@@ -56,6 +56,11 @@ class PhanosBanner(Static):
     def watch_models_count(self, _: int) -> None:
         self._refresh_info()
 
+    def set_activity(self, activity: str, detail: str = "") -> None:
+        """Relaye l'activité du moteur (thinking, tool, writing, error, done, idle) à l'avatar."""
+        if hasattr(self.phenix, "set_activity"):
+            self.phenix.set_activity(activity, detail)
+
     def watch_is_busy(self, busy: bool) -> None:
         self.phenix.is_busy = busy
         self._refresh_info()
@@ -81,7 +86,7 @@ class PhanosBanner(Static):
         meta.append(self.active_model, style="bold #F4ECE1")
         if self.is_promo_free:
             meta.append("  ")
-            meta.append("[🔥 PROMO GRATUIT 0$]", style="bold #151412 on #FFC247")
+            meta.append("[GRATUIT]", style="bold #151412 on #7EC699")
         else:
             meta.append("  ")
             meta.append("[PROVIDER CONNECTÉ]", style="bold #151412 on #7EC699")
@@ -97,7 +102,7 @@ class PhanosBanner(Static):
         for cmd, desc in (
             ("/model", "changer de modèle"),
             ("/provider", "ajouter/gérer clés API"),
-            ("/promo", "modèles gratuits 0$"),
+            ("/agent", "build ⇄ plan"),
             ("/new", "nouvelle session"),
             ("/help", "aide"),
         ):

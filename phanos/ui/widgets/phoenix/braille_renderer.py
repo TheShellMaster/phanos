@@ -25,7 +25,7 @@ _DOT_BITS: tuple[tuple[int, int], ...] = (
     (6, 7),
 )
 
-# Phanos Fire Palette (matches ~/.config/opencode/themes/phanos.json)
+# Phanos Fire Palette 
 PHOENIX_ROW_COLORS: tuple[str, ...] = (
     "#FFE89E",  # Row 0: Flame crown, head & upper wing arch (bright pale gold)
     "#FFC247",  # Row 1: Primary wing feathers, eyes & beak (intense Phanos gold)

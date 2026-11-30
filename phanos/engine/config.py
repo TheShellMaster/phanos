@@ -1,0 +1,118 @@
+"""Chemins, configuration et stockage des identifiants du moteur Phanos.
+
+Disposition XDG :
+- `~/.config/phanos/config.json`  : providers personnalisés, règles de permission, modèle par défaut
+- `~/.config/phanos/auth.json`    : clés API (chmod 600)
+- `~/.local/share/phanos/`        : sessions persistées
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+
+def _xdg(var: str, fallback: str) -> Path:
+    base = os.environ.get(var) or os.path.expanduser(fallback)
+    return Path(base) / "phanos"
+
+
+def config_dir() -> Path:
+    return Path(os.environ["PHANOS_CONFIG_DIR"]) if os.environ.get("PHANOS_CONFIG_DIR") else _xdg("XDG_CONFIG_HOME", "~/.config")
+
+
+def data_dir() -> Path:
+    return Path(os.environ["PHANOS_DATA_DIR"]) if os.environ.get("PHANOS_DATA_DIR") else _xdg("XDG_DATA_HOME", "~/.local/share")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_json(path: Path, data: dict[str, Any], private: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    if private:
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def load_dotenv_files(project_dir: str) -> dict[str, str]:
+    """Valeurs de `~/.env` puis `<projet>/.env` (sans écraser l'environnement réel)."""
+    values: dict[str, str] = {}
+    for path in (Path.home() / ".env", Path(project_dir) / ".env"):
+        if not path.is_file():
+            continue
+        try:
+            for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                key, val = line.split("=", 1)
+                key = key.strip()
+                if key and key not in values:
+                    values[key] = val.strip().strip('"').strip("'")
+        except OSError:
+            continue
+    return values
+
+
+class Config:
+    """Configuration utilisateur + identifiants, avec rechargement à chaud."""
+
+    def __init__(self, project_dir: str) -> None:
+        self.project_dir = project_dir
+        self.reload()
+
+    def reload(self) -> None:
+        self.data = _read_json(config_dir() / "config.json")
+        project_cfg = _read_json(Path(self.project_dir) / ".phanos" / "config.json")
+        for key, val in project_cfg.items():
+            if isinstance(val, dict) and isinstance(self.data.get(key), dict):
+                self.data[key] = {**self.data[key], **val}
+            else:
+                self.data[key] = val
+        self.auth = _read_json(config_dir() / "auth.json")
+        self.dotenv = load_dotenv_files(self.project_dir)
+
+    # --- identifiants -----------------------------------------------------
+    def api_key(self, provider_id: str, env_names: list[str]) -> str:
+        entry = self.auth.get(provider_id)
+        if isinstance(entry, dict) and entry.get("key"):
+            return str(entry["key"])
+        for name in env_names:
+            val = os.environ.get(name) or self.dotenv.get(name)
+            if val:
+                return val
+        return ""
+
+    def set_api_key(self, provider_id: str, key: str) -> None:
+        self.auth[provider_id] = {"type": "api", "key": key}
+        _write_json(config_dir() / "auth.json", self.auth, private=True)
+
+    # --- providers personnalisés -----------------------------------------
+    def custom_providers(self) -> dict[str, dict[str, Any]]:
+        prov = self.data.get("provider")
+        return prov if isinstance(prov, dict) else {}
+
+    def save_custom_provider(self, provider_id: str, spec: dict[str, Any]) -> None:
+        user_cfg = _read_json(config_dir() / "config.json")
+        user_cfg.setdefault("provider", {})[provider_id] = spec
+        _write_json(config_dir() / "config.json", user_cfg)
+        self.reload()
+
+    def permission_rules(self) -> dict[str, Any]:
+        perm = self.data.get("permission")
+        return perm if isinstance(perm, dict) else {}
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.data.get(key, default)

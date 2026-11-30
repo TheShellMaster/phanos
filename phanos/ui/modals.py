@@ -13,7 +13,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, OptionList
 from textual.widgets.option_list import Option
 
-from phanos.core.opencode_client import OpenCodeClient
+from phanos.engine import PhanosEngine
 from phanos.core.providers import (
     ModelEntry,
     ProviderCatalog,
@@ -22,7 +22,7 @@ from phanos.core.providers import (
 
 
 class ModelSelectModal(ModalScreen[ModelEntry | None]):
-    """Interactive `/model` selector modal with live search and 🔥 Phanos Promo 0$ highlighting."""
+    """Interactive `/model` selector modal avec recherche en direct."""
 
     BINDINGS = [
         Binding("escape", "cancel", "Fermer", show=True),
@@ -90,9 +90,7 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
             is_cur = entry.full_id == self.current_full_id
             label.append("● " if is_cur else "  ", style="bold #FFC247" if is_cur else "#5E584F")
             label.append(f"{entry.full_id:<44}", style="bold #F4ECE1" if is_cur else "#CFC1AE")
-            if entry.is_promo_free and entry.provider_id == "phanos":
-                label.append(" [🔥 PROMO 0$] ", style="bold #151412 on #FFC247")
-            elif entry.is_promo_free:
+            if entry.is_promo_free:
                 label.append(" [FREE] ", style="bold #151412 on #7EC699")
             else:
                 label.append(f" [{entry.provider_name}] ", style="#D9AE62")
@@ -125,7 +123,7 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
         Binding("escape", "cancel", "Fermer", show=True),
     ]
 
-    def __init__(self, client: OpenCodeClient, catalog: ProviderCatalog, **kwargs: Any) -> None:
+    def __init__(self, client: PhanosEngine, catalog: ProviderCatalog, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.client = client
         self.catalog = catalog
@@ -136,7 +134,7 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
         with Vertical(id="modal-dialog"):
             yield Label("🔌 Gestionnaire de Providers IA (/provider)", id="modal-title")
             yield Label(
-                f"Providers connectés : {connected_ids}  (Phanos Promo 0$ est inclus gratuitement par défaut)",
+                f"Providers connectés : {connected_ids}",
                 id="modal-subtitle",
             )
             yield Label("1. Identifiant du Provider (ex: anthropic, openai, groq, openrouter, nvidia, mistral, custom) :")

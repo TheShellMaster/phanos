@@ -2,7 +2,7 @@
 
 Combines:
 1. `PhanosBanner` with the animated & movable Braille Phoenix (`PetitPhenix`).
-2. `OpenCodeClient` async HTTP + SSE engine (`opencode serve`) with 0$ OpenCode Zen promo models.
+2. `PhanosEngine`, le moteur agentique embarqué (boucle d'outils, permissions, sous-agents).
 3. Claude Code real-time tool display (`ClaudeToolWidget` `⏺`/`⎿` & `ClaudeStarSpinner` `✻`).
 """
 
@@ -20,7 +20,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Input, Static
 
-from phanos.core.opencode_client import OpenCodeClient
+from phanos.engine import PhanosEngine
 from phanos.core.providers import ModelEntry, ProviderCatalog
 from phanos.ui.modals import ModelSelectModal, PermissionModal, ProviderManagerModal
 from phanos.ui.widgets.claude_tools.star_spinner import ClaudeStarSpinner
@@ -102,6 +102,7 @@ class PhanosApp(App[None]):
         Binding("ctrl+o", "toggle_tool_details", "Détails outils (ctrl+o)", show=True),
         Binding("f2", "open_model_modal", "Modèles (/model)", show=True),
         Binding("ctrl+n", "new_session", "Nouvelle session", show=True),
+        Binding("tab", "toggle_agent", "build/plan", show=True, priority=True),
         Binding("ctrl+c", "quit_or_interrupt", "Quitter", show=True),
     ]
 
@@ -116,7 +117,7 @@ class PhanosApp(App[None]):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
-        self.client = OpenCodeClient(project_dir=project_dir, port=port)
+        self.client = PhanosEngine(project_dir=project_dir)
         self.catalog = ProviderCatalog()
         self._requested_model = initial_model
         self._requested_session_id = session_id
@@ -134,6 +135,7 @@ class PhanosApp(App[None]):
         self._tool_widgets: dict[str, ClaudeToolWidget] = {}
         self._user_message_ids: set[str] = set()
         self._sse_task: asyncio.Task[None] | None = None
+        self._activity: str = "idle"
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="main-scroll"):
@@ -143,14 +145,14 @@ class PhanosApp(App[None]):
             with Horizontal(id="prompt-container"):
                 yield Static("❯ ", id="prompt-prefix")
                 yield Input(
-                    placeholder="Posez une question, demandez une modification de code, ou tapez /model, /provider, /promo, /help…",
+                    placeholder="Posez une question, demandez une modification de code, ou tapez /model, /agent, /provider, /help…",
                     id="prompt-input",
                 )
             yield Static("", id="status-footer")
 
     async def on_mount(self) -> None:
         self.query_one("#prompt-input", Input).focus()
-        self._update_footer("Initialisation du moteur Phanos…")
+        self._update_footer("Découverte des providers et des modèles…")
         self._initialize_backend()
 
     async def on_unmount(self) -> None:
@@ -170,16 +172,7 @@ class PhanosApp(App[None]):
                     self.current_model = found
                 elif "/" in self._requested_model:
                     pid, mid = self._requested_model.split("/", 1)
-                    ui_pid = "phanos" if pid in ("phanos", "opencode") else pid
-                    backend_pid = "opencode" if ui_pid == "phanos" else pid
-                    self.current_model = ModelEntry(
-                        provider_id=ui_pid,
-                        provider_name="Phanos" if ui_pid == "phanos" else ui_pid,
-                        model_id=mid,
-                        display_name=mid,
-                        is_promo_free=(ui_pid == "phanos" or mid.endswith("free")),
-                        backend_provider_id=backend_pid,
-                    )
+                    self.current_model = ModelEntry(provider_id=pid, provider_name=pid, model_id=mid, display_name=mid)
             else:
                 self.current_model = self.catalog.get_default_model()
 
@@ -196,6 +189,10 @@ class PhanosApp(App[None]):
 
             self._sync_banner_and_footer()
             self._sse_task = asyncio.create_task(self._consume_sse_events())
+            if not self.catalog.providers:
+                self._append_system_notice(
+                    "⚠ Aucun provider détecté. Ajoutez une clé (OPENROUTER_API_KEY, GROQ_API_KEY…) dans ~/.env "
+                    "ou tapez /provider.", is_error=True)
         except Exception as exc:
             self._append_system_notice(f"⚠ Erreur d'initialisation du moteur : {exc}", is_error=True)
             self._update_footer(f"Erreur moteur: {exc}")
@@ -215,7 +212,9 @@ class PhanosApp(App[None]):
         txt.append(" 🔥 Phanos ", style="bold #FFC247")
         txt.append(f"│ {self.current_model.full_id} ", style="#F4ECE1")
         if self.current_model.is_promo_free:
-            txt.append("(0$ PROMO) ", style="bold #7EC699")
+            txt.append("(gratuit) ", style="bold #7EC699")
+        agent = self._agent_name()
+        txt.append(f"│ {agent} ", style="bold #66D9EF" if agent == "plan" else "bold #FFC247")
         txt.append("│ ", style="#5E584F")
         txt.append("ctrl+o", style="bold #CFC1AE")
         txt.append(" détails outils · ", style="#8E8474")
@@ -261,7 +260,7 @@ class PhanosApp(App[None]):
         await self.submit_user_prompt(raw)
 
     async def submit_user_prompt(self, prompt_text: str) -> None:
-        """Send a user prompt to the active OpenCode session and start the Claude Code spinner."""
+        """Envoie la demande au moteur et démarre le spinner."""
         self._append_user_message(prompt_text)
 
         if not self.session_id:
@@ -280,6 +279,7 @@ class PhanosApp(App[None]):
                 provider_id=self.current_model.effective_backend_provider_id,
                 model_id=self.current_model.model_id,
             )
+            self._set_activity("thinking")
         except Exception as exc:
             self._set_busy_state(False)
             self._append_system_notice(f"✗ Erreur d'envoi au moteur : {exc}", is_error=True)
@@ -309,16 +309,8 @@ class PhanosApp(App[None]):
                     )
                 elif "/" in arg:
                     pid, mid = arg.split("/", 1)
-                    ui_pid = "phanos" if pid in ("phanos", "opencode") else pid
-                    backend_pid = "opencode" if ui_pid == "phanos" else pid
-                    self.current_model = ModelEntry(
-                        provider_id=ui_pid,
-                        provider_name="Phanos" if ui_pid == "phanos" else ui_pid,
-                        model_id=mid,
-                        display_name=mid,
-                        is_promo_free=(ui_pid == "phanos" or mid.endswith("free")),
-                        backend_provider_id=backend_pid,
-                    )
+                    self.current_model = ModelEntry(provider_id=pid, provider_name=pid, model_id=mid, display_name=mid)
+                    self.client.remember_model(self.current_model.full_id)
                     self._sync_banner_and_footer()
                     self._append_system_notice(f"✦ Modèle actif changé vers : {self.current_model.full_id}")
                 else:
@@ -330,8 +322,21 @@ class PhanosApp(App[None]):
                 self.action_open_model_modal(promo_only=False)
             return
 
-        if cmd == "/promo":
+        if cmd in ("/free", "/promo"):
             self.action_open_model_modal(promo_only=True)
+            return
+
+        if cmd == "/agent":
+            if arg in ("build", "plan"):
+                self.client.set_agent(self.session_id, arg)
+                self._sync_banner_and_footer()
+                self._append_system_notice(f"✦ Agent actif : {arg}")
+            else:
+                self.action_toggle_agent()
+            return
+
+        if cmd == "/todo":
+            self._show_todos(self.client._session(self.session_id).todos if self.session_id else [])
             return
 
         if cmd in ("/provider", "/providers", "/connect"):
@@ -346,13 +351,14 @@ class PhanosApp(App[None]):
             mcp_info = await self.client.get_mcp_status()
             mcp_names = ", ".join(mcp_info.keys()) if mcp_info else "aucun"
             provs = ", ".join(sorted(self.catalog.providers.keys()))
-            promo_models = [m.full_id for m in self.catalog.list_models(promo_only=True)]
+            free_models = [m.full_id for m in self.catalog.list_models(promo_only=True)]
             self._append_system_notice(
                 f"🔥 Statut Phanos CLI\n"
                 f"  • Session active   : {self.session_id}\n"
                 f"  • Modèle actif     : {self.current_model.full_id} ({self.current_model.badge})\n"
                 f"  • Providers actifs : {provs}\n"
-                f"  • Modèles Promo 0$ : {len(promo_models)} disponibles ({', '.join(promo_models[:5])}…)\n"
+                f"  • Agent            : {self._agent_name()}\n"
+                f"  • Modèles gratuits : {len(free_models)} ({', '.join(free_models[:4])}…)\n"
                 f"  • Serveurs MCP     : {mcp_names}"
             )
             return
@@ -360,8 +366,10 @@ class PhanosApp(App[None]):
         if cmd == "/help":
             self._append_system_notice(
                 "🔥 Commandes Phanos CLI :\n"
-                "  • /model [id]   : Choisir parmi tous les modèles découverts (Promo 0$ + Providers)\n"
-                "  • /promo        : Afficher uniquement les modèles 100% gratuits (0$ & Free Tier)\n"
+                "  • /model [id]   : Choisir parmi tous les modèles découverts\n"
+                "  • /free         : Afficher uniquement les modèles gratuits\n"
+                "  • /agent [nom]  : Basculer entre build (modifie) et plan (lecture seule) · [tab]\n"
+                "  • /todo         : Afficher la liste de tâches de l'agent\n"
                 "  • /provider     : Connecter une clé API ou ajouter un serveur OpenAI-compatible (avec /models)\n"
                 "  • /new, /clear  : Démarrer une nouvelle session propre\n"
                 "  • /status, /mcp : Afficher l'état du moteur, des providers et des MCP\n"
@@ -385,6 +393,7 @@ class PhanosApp(App[None]):
         def _on_selected(selected: ModelEntry | None) -> None:
             if selected is not None:
                 self.current_model = selected
+                self.client.remember_model(selected.full_id)
                 self._sync_banner_and_footer()
                 self._append_system_notice(
                     f"✦ Modèle sélectionné : {selected.full_id} ({selected.badge})"
@@ -418,7 +427,7 @@ class PhanosApp(App[None]):
         )
 
     async def action_new_session(self) -> None:
-        """Create a new OpenCode session and clear conversation widgets."""
+        """Crée une nouvelle session et vide la conversation."""
         try:
             created = await self.client.create_session()
             self.session_id = str(created.get("id") or "")
@@ -444,6 +453,7 @@ class PhanosApp(App[None]):
         if self.is_busy and self.session_id:
             await self.client.abort_session(self.session_id)
             self._set_busy_state(False)
+            self._set_activity("idle")
             self._append_system_notice("⏹ Exécution interrompue par l'utilisateur (esc).")
 
     def action_toggle_tool_details(self) -> None:
@@ -486,6 +496,7 @@ class PhanosApp(App[None]):
                     if err:
                         err_msg = err.get("data", {}).get("message") if isinstance(err, dict) else str(err)
                         self._append_system_notice(f"✗ Erreur modèle : {err_msg or err}", is_error=True)
+                        self._set_activity("error")
                         self._set_busy_state(False)
 
             elif etype == "message.part.updated":
@@ -526,6 +537,16 @@ class PhanosApp(App[None]):
                         self._set_busy_state(True)
                 elif stype == "idle":
                     self._set_busy_state(False)
+                    if self._activity != "error":
+                        self._set_activity("done")
+
+            elif etype == "todo.updated":
+                if props.get("sessionID") == self.session_id:
+                    self._show_todos(props.get("todos") or [])
+
+            elif etype == "session.compacted":
+                if props.get("sessionID") == self.session_id:
+                    self._append_system_notice("✦ Contexte compacté : l'historique ancien a été résumé.")
 
             elif etype == "permission.asked":
                 if props.get("sessionID") != self.session_id:
@@ -545,7 +566,8 @@ class PhanosApp(App[None]):
             status = str(state.get("status") or "pending")
 
             if status in ("pending", "running"):
-                spinner.custom_status = f"Running {tool_name}…"
+                spinner.custom_status = f"{tool_name}…"
+                self._set_activity("tool", tool_name)
             else:
                 spinner.custom_status = ""
 
@@ -592,6 +614,7 @@ class PhanosApp(App[None]):
         scroll = self.query_one("#main-scroll", VerticalScroll)
         ptype = self._part_types.get(part_id, "text")
 
+        self._set_activity("thinking" if ptype == "reasoning" else "writing")
         if ptype == "reasoning":
             if part_id in self._reasoning_widgets:
                 self._reasoning_widgets[part_id].append_delta(delta)
@@ -607,6 +630,46 @@ class PhanosApp(App[None]):
                 self._text_widgets[part_id] = tw
                 await scroll.mount(tw)
 
+        self._scroll_to_bottom()
+
+    # ------------------------------------------------------------------ agent & avatar
+    def _agent_name(self) -> str:
+        if not self.session_id:
+            return "build"
+        return self.client._session(self.session_id).agent
+
+    def action_toggle_agent(self) -> None:
+        if not self.session_id or self.is_busy:
+            return
+        nxt = "plan" if self._agent_name() == "build" else "build"
+        self.client.set_agent(self.session_id, nxt)
+        self._sync_banner_and_footer()
+        label = "plan (lecture seule, propose un plan)" if nxt == "plan" else "build (peut modifier et exécuter)"
+        self._append_system_notice(f"✦ Agent : {label}")
+
+    def _set_activity(self, activity: str, detail: str = "") -> None:
+        if activity == self._activity and activity != "tool":
+            return
+        self._activity = activity
+        try:
+            self.query_one("#phanos-banner", PhanosBanner).set_activity(activity, detail)
+        except Exception:
+            pass
+
+    def _show_todos(self, todos: list[dict[str, Any]]) -> None:
+        if not todos:
+            self._append_system_notice("☐ Aucune tâche en cours.")
+            return
+        marks = {"completed": ("☒", "#7EC699"), "in_progress": ("◐", "#FFC247"), "cancelled": ("⊘", "#5E584F")}
+        txt = Text()
+        txt.append("  Tâches\n", style="bold #FFC247")
+        for t in todos:
+            mark, color = marks.get(str(t.get("status")), ("☐", "#CFC1AE"))
+            done = t.get("status") == "completed"
+            txt.append(f"  {mark} ", style=color)
+            txt.append(f"{t.get('content', '')}\n", style="strike #8E8474" if done else "#F4ECE1")
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        scroll.mount(Static(txt, classes="todo-list"))
         self._scroll_to_bottom()
 
     def _prompt_permission(self, request_id: str, props: dict[str, Any]) -> None:

@@ -1,0 +1,537 @@
+"""Moteur agentique Phanos : sessions, boucle d'outils, permissions, sous-agents, compaction.
+
+Boucle d'une requête utilisateur :
+
+    tant que étape < max_steps :
+        compacter le contexte si nécessaire
+        appeler le modèle en streaming (texte, raisonnement, appels d'outils)
+        s'il n'y a pas d'appel d'outil → fin
+        exécuter les outils (en parallèle), renvoyer les résultats au modèle
+
+Chaque changement d'état est publié sur un bus d'événements (`stream_events`) au format
+`{"payload": {"type": ..., "properties": {...}}}`, consommé par la TUI.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+from phanos import __version__
+from phanos.engine.config import Config, data_dir
+from phanos.engine.llm import LLMError, ProviderRegistry
+from phanos.engine.permission import PermissionPolicy
+from phanos.engine.prompt import (
+    AGENTS,
+    COMPACTION_PROMPT,
+    SUMMARY_PREFIX,
+    AgentSpec,
+    build_system_prompt,
+)
+from phanos.engine.tools import TOOLS, PermissionDenied, ToolContext, ToolError
+
+DOOM_LOOP_THRESHOLD = 3
+COMPACT_RATIO = 0.75
+PRUNE_KEEP_RECENT = 6
+
+
+def _id(prefix: str) -> str:
+    return f"{prefix}_{int(time.time() * 1000):x}{uuid.uuid4().hex[:8]}"
+
+
+def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
+    return len(json.dumps(messages, ensure_ascii=False)) // 4
+
+
+class Session:
+    def __init__(self, sid: str, directory: str, title: str = "") -> None:
+        self.id = sid
+        self.directory = directory
+        self.title = title or "Nouvelle session"
+        self.created = time.time()
+        self.updated = self.created
+        self.messages: list[dict[str, Any]] = []
+        self.todos: list[dict[str, Any]] = []
+        self.read_files: set[str] = set()
+        self.agent = "build"
+
+    def to_json(self) -> dict[str, Any]:
+        return {"id": self.id, "directory": self.directory, "title": self.title, "created": self.created,
+                "updated": self.updated, "messages": self.messages, "todos": self.todos, "agent": self.agent}
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> Session:
+        s = cls(data["id"], data.get("directory", ""), data.get("title", ""))
+        s.created = float(data.get("created", time.time()))
+        s.updated = float(data.get("updated", s.created))
+        s.messages = list(data.get("messages") or [])
+        s.todos = list(data.get("todos") or [])
+        s.agent = str(data.get("agent") or "build")
+        return s
+
+    def info(self) -> dict[str, Any]:
+        return {"id": self.id, "title": self.title, "directory": self.directory,
+                "time": {"created": self.created, "updated": self.updated}}
+
+
+class SessionStore:
+    def __init__(self) -> None:
+        self.root = data_dir() / "sessions"
+
+    def save(self, s: Session) -> None:
+        s.updated = time.time()
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp = self.root / f"{s.id}.json.tmp"
+        tmp.write_text(json.dumps(s.to_json(), ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self.root / f"{s.id}.json")
+
+    def load(self, sid: str) -> Session | None:
+        try:
+            return Session.from_json(json.loads((self.root / f"{sid}.json").read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError, KeyError):
+            return None
+
+    def list(self, directory: str | None = None) -> list[Session]:
+        out = []
+        for p in self.root.glob("*.json"):
+            try:
+                s = Session.from_json(json.loads(p.read_text(encoding="utf-8")))
+            except (OSError, json.JSONDecodeError, KeyError):
+                continue
+            if directory is None or s.directory == directory:
+                out.append(s)
+        out.sort(key=lambda s: s.updated, reverse=True)
+        return out
+
+
+class PhanosEngine:
+    """Moteur embarqué. Interface compatible avec l'ancien pont HTTP pour la TUI."""
+
+    def __init__(self, project_dir: str | None = None, **_: Any) -> None:
+        self.project_dir = str(Path(project_dir or Path.cwd()).resolve())
+        self.config = Config(self.project_dir)
+        self.registry = ProviderRegistry(self.config)
+        self.store = SessionStore()
+        self.sessions: dict[str, Session] = {}
+        self._subscribers: list[asyncio.Queue[dict[str, Any]]] = []
+        self._running: dict[str, asyncio.Task[None]] = {}
+        self._aborts: dict[str, asyncio.Event] = {}
+        self._pending_perms: dict[str, tuple[asyncio.Future[str], str, str, PermissionPolicy]] = {}
+        self._policies: dict[str, PermissionPolicy] = {}
+
+    # ------------------------------------------------------------------ bus
+    def publish(self, etype: str, props: dict[str, Any]) -> None:
+        event = {"payload": {"type": etype, "properties": props}}
+        for q in list(self._subscribers):
+            q.put_nowait(event)
+
+    async def stream_events(self) -> AsyncIterator[dict[str, Any]]:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._subscribers.append(q)
+        try:
+            while True:
+                yield await q.get()
+        finally:
+            self._subscribers.remove(q)
+
+    # ------------------------------------------------------------------ cycle de vie
+    async def ensure_server(self) -> dict[str, Any]:
+        await self.registry.refresh()
+        return {"healthy": True, "version": __version__}
+
+    async def close(self) -> None:
+        for task in self._running.values():
+            task.cancel()
+        for s in self.sessions.values():
+            self.store.save(s)
+
+    # ------------------------------------------------------------------ providers
+    async def get_config_providers(self) -> dict[str, Any]:
+        specs = self.registry.specs()
+        providers = []
+        for pid, models in self.registry.models.items():
+            spec = specs.get(pid)
+            providers.append({
+                "id": pid, "name": spec.name if spec else pid,
+                "models": {m.id: {"name": m.name, "cost": {"input": 0 if m.free else 1},
+                                  "tool_call": m.tools, "reasoning": m.reasoning,
+                                  "limit": {"context": m.context}} for m in models},
+            })
+        return {"providers": providers, "default": {}}
+
+    async def get_all_providers(self) -> dict[str, Any]:
+        connected = {s.id for s in self.registry.connected()}
+        return {"all": [{"id": s.id, "name": s.name, "env": s.env, "api": s.base_url}
+                        for s in self.registry.specs().values()],
+                "connected": sorted(connected)}
+
+    async def set_provider_api_key(self, provider_id: str, api_key: str) -> bool:
+        self.config.set_api_key(provider_id, api_key)
+        await self.registry.refresh(force=True)
+        return True
+
+    async def add_custom_openai_provider(self, provider_id: str, display_name: str, base_url: str,
+                                         api_key: str, model_ids: list[str]) -> bool:
+        if api_key:
+            self.config.set_api_key(provider_id, api_key)
+        self.config.save_custom_provider(provider_id, {
+            "name": display_name or provider_id, "options": {"baseURL": base_url},
+            "models": {m: {"name": m} for m in model_ids if m.strip()}})
+        await self.registry.refresh(force=True)
+        return True
+
+    async def get_mcp_status(self) -> dict[str, Any]:
+        return {}
+
+    def last_model(self) -> str:
+        try:
+            return str(json.loads((data_dir() / "state.json").read_text()).get("model") or "")
+        except (OSError, json.JSONDecodeError):
+            return str(self.config.get("model") or "")
+
+    def remember_model(self, full_id: str) -> None:
+        path = data_dir() / "state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"model": full_id}), encoding="utf-8")
+
+    # ------------------------------------------------------------------ sessions
+    def _session(self, sid: str) -> Session:
+        if sid not in self.sessions:
+            loaded = self.store.load(sid)
+            if loaded is None:
+                loaded = Session(sid, self.project_dir)
+            self.sessions[sid] = loaded
+        return self.sessions[sid]
+
+    async def list_sessions(self) -> list[dict[str, Any]]:
+        return [s.info() for s in self.store.list(self.project_dir)]
+
+    async def create_session(self, title: str | None = None) -> dict[str, Any]:
+        s = Session(_id("ses"), self.project_dir, title or "")
+        self.sessions[s.id] = s
+        return s.info()
+
+    async def get_messages(self, session_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        return self._session(session_id).messages[-limit:]
+
+    def set_agent(self, session_id: str, agent: str) -> None:
+        if agent in AGENTS and AGENTS[agent].mode == "primary":
+            self._session(session_id).agent = agent
+            self._policies.pop(session_id, None)
+
+    # ------------------------------------------------------------------ requêtes
+    async def send_prompt_async(self, session_id: str, text: str, provider_id: str, model_id: str,
+                                agent: str | None = None) -> None:
+        if session_id in self._running and not self._running[session_id].done():
+            raise RuntimeError("Une génération est déjà en cours dans cette session.")
+        session = self._session(session_id)
+        if agent:
+            self.set_agent(session_id, agent)
+        self._aborts[session_id] = asyncio.Event()
+        self._running[session_id] = asyncio.create_task(
+            self._run_prompt(session, text, provider_id, model_id))
+
+    async def abort_session(self, session_id: str) -> bool:
+        ev = self._aborts.get(session_id)
+        if ev:
+            ev.set()
+        for pid, (fut, sid, *_rest) in list(self._pending_perms.items()):
+            if sid == session_id and not fut.done():
+                fut.set_result("reject")
+        task = self._running.get(session_id)
+        if task and not task.done():
+            await asyncio.sleep(0.05)
+            if not task.done():
+                task.cancel()
+        return True
+
+    async def reply_permission(self, request_id: str, reply: str = "once") -> bool:
+        entry = self._pending_perms.pop(request_id, None)
+        if entry is None:
+            return False
+        fut = entry[0]
+        if not fut.done():
+            fut.set_result(reply)
+        return True
+
+    # ------------------------------------------------------------------ boucle
+    def _policy(self, session: Session) -> PermissionPolicy:
+        if session.id not in self._policies:
+            self._policies[session.id] = PermissionPolicy(self.config.permission_rules(), session.agent)
+        return self._policies[session.id]
+
+    async def _run_prompt(self, session: Session, text: str, provider_id: str, model_id: str) -> None:
+        sid = session.id
+        self.publish("session.status", {"sessionID": sid, "status": {"type": "busy"}})
+        user_id = _id("msg")
+        self.publish("message.updated", {"info": {"id": user_id, "sessionID": sid, "role": "user"}})
+        session.messages.append({"role": "user", "content": text})
+        if session.title == "Nouvelle session":
+            session.title = " ".join(text.split())[:60]
+        try:
+            await self._loop(session, AGENTS.get(session.agent, AGENTS["build"]), session.messages,
+                             provider_id, model_id, self._aborts[sid], emit=True)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:  # erreur fournisseur ou interne : on l'affiche, la session reste utilisable
+            self.publish("message.updated", {"info": {
+                "id": _id("msg"), "sessionID": sid, "role": "assistant",
+                "error": {"data": {"message": str(exc)}}}})
+        finally:
+            self.store.save(session)
+            self.publish("session.status", {"sessionID": sid, "status": {"type": "idle"}})
+
+    async def _loop(self, session: Session, agent: AgentSpec, messages: list[dict[str, Any]],
+                    provider_id: str, model_id: str, abort: asyncio.Event, emit: bool,
+                    progress: Any = None) -> str:
+        """Boucle agent. Renvoie le dernier texte de l'assistant (utile aux sous-agents)."""
+        sid = session.id
+        tools = [TOOLS[n].schema() for n in agent.tools if n in TOOLS]
+        recent_calls: list[str] = []
+        last_text = ""
+        model_info = self.registry.find(provider_id, model_id)
+        context_limit = model_info.context if model_info else 128_000
+        total_out = 0
+
+        for step in range(agent.max_steps):
+            if abort.is_set():
+                break
+            if _estimate_tokens(messages) > context_limit * COMPACT_RATIO:
+                await self._compact(session, messages, provider_id, model_id, emit)
+
+            final_step = step == agent.max_steps - 1
+            system = build_system_prompt(agent, self.project_dir)
+            if final_step:
+                system += ("\n\nNombre maximal d'étapes atteint : n'appelez plus d'outil. Résumez ce qui a été "
+                           "fait et ce qu'il reste à faire.")
+            msg_id = _id("msg")
+            text_part, reason_part = "", ""
+            text_buf, reason_buf = "", ""
+            calls: list[dict[str, Any]] = []
+
+            async for kind, value in self.registry.stream_chat(
+                    provider_id, model_id, [{"role": "system", "content": system}, *messages],
+                    tools=None if final_step else tools, temperature=agent.temperature):
+                if abort.is_set():
+                    break
+                if kind == "text":
+                    if emit and not text_part:
+                        text_part = _id("prt")
+                        self._part(sid, msg_id, {"id": text_part, "type": "text", "text": ""})
+                    text_buf += value
+                    if emit:
+                        self.publish("message.part.delta", {"sessionID": sid, "messageID": msg_id,
+                                                            "partID": text_part, "field": "text", "delta": value})
+                elif kind == "reasoning":
+                    if emit and not reason_part:
+                        reason_part = _id("prt")
+                        self._part(sid, msg_id, {"id": reason_part, "type": "reasoning", "text": ""})
+                    reason_buf += value
+                    if emit:
+                        self.publish("message.part.delta", {"sessionID": sid, "messageID": msg_id,
+                                                            "partID": reason_part, "field": "text", "delta": value})
+                elif kind == "tool_call":
+                    calls.append(value)
+                elif kind == "usage":
+                    total_out += int(value.get("completion_tokens") or 0)
+                    if emit:
+                        self.publish("message.updated", {"info": {
+                            "id": msg_id, "sessionID": sid, "role": "assistant",
+                            "tokens": {"input": int(value.get("prompt_tokens") or 0), "output": total_out}}})
+
+            assistant: dict[str, Any] = {"role": "assistant", "content": text_buf or None}
+            if calls:
+                assistant["tool_calls"] = [{"id": c["id"], "type": "function",
+                                            "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                                           for c in calls]
+            messages.append(assistant)
+            if text_buf.strip():
+                last_text = text_buf
+            if emit and text_part:
+                self._part(sid, msg_id, {"id": text_part, "type": "text", "text": text_buf})
+            if not calls or abort.is_set():
+                if calls:  # réponse interrompue : on ferme proprement les appels pour garder un historique valide
+                    for c in calls:
+                        messages.append({"role": "tool", "tool_call_id": c["id"], "content": "Interrompu."})
+                break
+
+            stop_turn = False
+
+            # Les appels sont exécutés en parallèle mais leurs résultats gardent l'ordre des appels.
+            results: dict[str, str | None] = {}
+
+            async def collect(call: dict[str, Any]) -> None:
+                results[call["id"]] = await self._execute_tool(session, agent, call, msg_id, provider_id,
+                                                               model_id, abort, emit, recent_calls, progress)
+
+            await asyncio.gather(*(collect(c) for c in calls))
+            for c in calls:
+                res = results.get(c["id"])
+                if res is None:
+                    stop_turn = True
+                    res = "L'utilisateur a refusé cette action. Attendez ses instructions."
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": res})
+            if emit:
+                self.store.save(session)
+            if stop_turn:
+                break
+        return last_text
+
+    def _part(self, sid: str, msg_id: str, part: dict[str, Any]) -> None:
+        self.publish("message.part.updated", {"sessionID": sid, "part": {**part, "sessionID": sid,
+                                                                          "messageID": msg_id}})
+
+    async def _execute_tool(self, session: Session, agent: AgentSpec, call: dict[str, Any], msg_id: str,
+                            provider_id: str, model_id: str, abort: asyncio.Event, emit: bool,
+                            recent_calls: list[str], progress: Any) -> str | None:
+        """Exécute un appel d'outil. Renvoie la sortie, ou `None` si l'utilisateur a refusé."""
+        sid = session.id
+        name = call["name"]
+        part_id = _id("prt")
+        try:
+            args = json.loads(call["arguments"] or "{}")
+            if not isinstance(args, dict):
+                raise ValueError
+        except (json.JSONDecodeError, ValueError):
+            args = {}
+            bad_json = True
+        else:
+            bad_json = False
+
+        state: dict[str, Any] = {"status": "running", "input": args, "metadata": {}, "title": ""}
+
+        def push() -> None:
+            if emit:
+                self._part(sid, msg_id, {"id": part_id, "type": "tool", "tool": name, "callID": call["id"],
+                                         "state": dict(state)})
+            elif progress is not None:
+                progress(name, args, state["status"])
+
+        push()
+        policy = self._policy(session)
+
+        async def ask(permission: str, patterns: list[str], metadata: dict[str, Any]) -> None:
+            for pattern in patterns or ["*"]:
+                action = policy.evaluate(permission, pattern)
+                if action == "allow":
+                    continue
+                if action == "deny":
+                    raise PermissionDenied(f"Action « {permission} » interdite par la configuration ({pattern}).")
+                req_id = _id("per")
+                fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+                self._pending_perms[req_id] = (fut, sid, permission, policy)
+                state["status"] = "pending"
+                push()
+                self.publish("permission.asked", {"id": req_id, "sessionID": sid, "permission": permission,
+                                                  "patterns": patterns, "metadata": metadata,
+                                                  "tool": {"messageID": msg_id, "callID": call["id"]}})
+                reply = await fut
+                state["status"] = "running"
+                push()
+                if reply == "always":
+                    policy.remember(permission, pattern)
+                elif reply != "once":
+                    raise _Rejected()
+
+        def update(meta: dict[str, Any]) -> None:
+            state["metadata"] = {**state["metadata"], **meta}
+            push()
+
+        async def run_subagent(sub: str, description: str, prompt: str) -> str:
+            spec = AGENTS.get(sub) if AGENTS.get(sub, AGENTS["general"]).mode == "subagent" else None
+            spec = spec or AGENTS["general"]
+            child = Session(_id("ses"), self.project_dir, description)
+            child.read_files = set()
+            steps: list[str] = []
+
+            def on_progress(tool: str, targs: dict[str, Any], status: str) -> None:
+                if status == "running":
+                    target = targs.get("filePath") or targs.get("pattern") or targs.get("command") or ""
+                    steps.append(f"{tool} {str(target)[:70]}".strip())
+                    update({"output": "\n".join(steps[-8:]), "steps": len(steps)})
+
+            child.agent = spec.name
+            self._policies[child.id] = policy  # le sous-agent hérite des autorisations
+            msgs: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+            text = await self._loop(child, spec, msgs, provider_id, model_id, abort, emit=False,
+                                    progress=on_progress)
+            self._policies.pop(child.id, None)
+            return text or "(le sous-agent n'a rien renvoyé)"
+
+        ctx = ToolContext(project_dir=self.project_dir, session_id=sid, call_id=call["id"], agent=agent.name,
+                          abort=abort, ask=ask, update=update, read_files=session.read_files,
+                          todos=session.todos, run_subagent=run_subagent)
+        try:
+            if bad_json:
+                raise ToolError("Arguments JSON invalides : renvoyez un objet JSON valide.")
+            if name not in agent.tools or name not in TOOLS:
+                raise ToolError(f"Outil inconnu ou indisponible pour l'agent {agent.name} : {name}")
+            signature = name + json.dumps(args, sort_keys=True)
+            recent_calls.append(signature)
+            if recent_calls[-DOOM_LOOP_THRESHOLD:] == [signature] * DOOM_LOOP_THRESHOLD:
+                await ask("doom_loop", [name], {"tool": name, "input": args})
+            result = await TOOLS[name].run(args, ctx)
+            state.update(status="completed", output=result.output, title=result.title,
+                         metadata={**state["metadata"], **result.metadata})
+            push()
+            if name == "todowrite" and emit:
+                self.publish("todo.updated", {"sessionID": sid, "todos": list(session.todos)})
+            return result.output
+        except _Rejected:
+            state.update(status="error", error="Refusé par l'utilisateur")
+            push()
+            return None
+        except (ToolError, LLMError) as exc:
+            state.update(status="error", error=str(exc))
+            push()
+            return f"Erreur : {exc}"
+        except asyncio.CancelledError:
+            state.update(status="error", error="Interrompu")
+            push()
+            raise
+        except Exception as exc:  # bug d'outil : remonté au modèle plutôt que de tuer la session
+            state.update(status="error", error=f"{type(exc).__name__}: {exc}")
+            push()
+            return f"Erreur interne de l'outil {name} : {type(exc).__name__}: {exc}"
+
+    # ------------------------------------------------------------------ compaction
+    async def _compact(self, session: Session, messages: list[dict[str, Any]], provider_id: str,
+                       model_id: str, emit: bool) -> None:
+        # 1. Élagage : on vide les anciennes sorties d'outils volumineuses.
+        tool_idx = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+        for i in tool_idx[:-PRUNE_KEEP_RECENT]:
+            content = str(messages[i].get("content") or "")
+            if len(content) > 400:
+                messages[i]["content"] = content[:200] + "\n[ancienne sortie élaguée pour libérer du contexte]"
+        model_info = self.registry.find(provider_id, model_id)
+        limit = model_info.context if model_info else 128_000
+        if _estimate_tokens(messages) <= limit * COMPACT_RATIO * 0.8:
+            return
+        # 2. Résumé structuré de tout ce qui précède la dernière demande de l'utilisateur.
+        last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=0)
+        head, tail = messages[:last_user], messages[last_user:]
+        if not head:
+            head, tail = messages[:], []
+        summary = ""
+        async for kind, value in self.registry.stream_chat(
+                provider_id, model_id,
+                [{"role": "system", "content": "Vous résumez une session de développement."}, *head,
+                 {"role": "user", "content": COMPACTION_PROMPT}]):
+            if kind == "text":
+                summary += value
+        if not summary.strip():
+            return
+        messages[:] = [{"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
+                       {"role": "assistant", "content": "Compris, je reprends à partir de ce point."}, *tail]
+        if emit:
+            self.publish("session.compacted", {"sessionID": session.id})
+
+
+class _Rejected(Exception):
+    pass
+
