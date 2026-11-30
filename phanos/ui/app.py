@@ -18,7 +18,38 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.suggester import Suggester
 from textual.widgets import Input, Static
+
+SLASH_COMMANDS = ["/help", "/model", "/models", "/free", "/agent", "/todo", "/provider",
+                  "/connect", "/new", "/clear", "/status", "/mcp", "/exit", "/quit"]
+
+
+class PromptSuggester(Suggester):
+    """Complétion grisée (flèche droite pour accepter) : /commandes et @fichiers."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(use_cache=False, case_sensitive=True)
+        self.root = root
+
+    async def get_suggestion(self, value: str) -> str | None:
+        if value.startswith("/") and " " not in value:
+            return next((c for c in SLASH_COMMANDS if c.startswith(value) and c != value), None)
+        word = value.rsplit(" ", 1)[-1]
+        if not word.startswith("@"):
+            return None
+        partial = word[1:]
+        base = self.root / (partial.rsplit("/", 1)[0] if "/" in partial else "")
+        stem = partial.rsplit("/", 1)[-1]
+        try:
+            names = sorted(n.name + ("/" if n.is_dir() else "") for n in base.iterdir()
+                           if n.name.startswith(stem) and not n.name.startswith("."))
+        except OSError:
+            return None
+        if not names or names[0] == stem:
+            return None
+        prefix = partial.rsplit("/", 1)[0] + "/" if "/" in partial else ""
+        return value[: len(value) - len(word)] + "@" + prefix + names[0]
 
 from phanos.engine import PhanosEngine
 from phanos.core.providers import ModelEntry, ProviderCatalog
@@ -118,6 +149,7 @@ class PhanosApp(App[None]):
     ) -> None:
         super().__init__(**kwargs)
         self.client = PhanosEngine(project_dir=project_dir)
+        self.project_root = Path(project_dir or Path.cwd()).resolve()
         self.catalog = ProviderCatalog()
         self._requested_model = initial_model
         self._requested_session_id = session_id
@@ -145,8 +177,9 @@ class PhanosApp(App[None]):
             with Horizontal(id="prompt-container"):
                 yield Static("❯ ", id="prompt-prefix")
                 yield Input(
-                    placeholder="Posez une question, demandez une modification de code, ou tapez /model, /agent, /provider, /help…",
+                    placeholder="Posez une question, demandez une modification de code, @fichier pour joindre, !commande pour le shell, /help…",
                     id="prompt-input",
+                    suggester=PromptSuggester(self.project_root),
                 )
             yield Static("", id="status-footer")
 
@@ -256,8 +289,57 @@ class PhanosApp(App[None]):
         if raw.startswith("/"):
             await self._handle_slash_command(raw)
             return
+        if raw.startswith("!"):
+            await self._run_shell(raw[1:].strip())
+            return
 
-        await self.submit_user_prompt(raw)
+        await self.submit_user_prompt(self._expand_mentions(raw))
+
+    def _expand_mentions(self, text: str) -> str:
+        """Joint le contenu des fichiers cités avec @chemin à la demande."""
+        attached: list[str] = []
+        for word in text.split():
+            if not word.startswith("@") or len(word) < 2:
+                continue
+            path = (self.project_root / word[1:].rstrip(",.;:")).resolve()
+            if not path.is_relative_to(self.project_root) or not path.exists():
+                continue
+            rel = path.relative_to(self.project_root)
+            if path.is_dir():
+                listing = "\n".join(sorted(p.name + ("/" if p.is_dir() else "") for p in path.iterdir()))
+                attached.append(f"<dossier chemin=\"{rel}\">\n{listing}\n</dossier>")
+            else:
+                try:
+                    body = path.read_text(errors="replace")[:60_000]
+                except OSError:
+                    continue
+                attached.append(f"<fichier chemin=\"{rel}\">\n{body}\n</fichier>")
+        if attached:
+            self._append_system_notice(f"📎 {len(attached)} élément(s) joint(s)")
+            return text + "\n\n" + "\n\n".join(attached)
+        return text
+
+    async def _run_shell(self, command: str) -> None:
+        """`!commande` : exécute directement dans le dossier du projet, sans passer par le modèle."""
+        if not command:
+            self._append_system_notice("Usage : !commande (ex. !git status)", is_error=True)
+            return
+        self._append_user_message("!" + command)
+        proc = await asyncio.create_subprocess_shell(
+            command, cwd=self.project_root,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+        except asyncio.TimeoutError:
+            proc.kill()
+            self._append_system_notice("✗ Commande arrêtée après 120 s", is_error=True)
+            return
+        text = out.decode(errors="replace").rstrip()[-8000:] or "(aucune sortie)"
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        scroll.mount(Static(Text(text, style="#C8C8C8"), classes="system-notice"))
+        if proc.returncode:
+            self._append_system_notice(f"code de sortie {proc.returncode}", is_error=True)
+        self._scroll_to_bottom()
 
     async def submit_user_prompt(self, prompt_text: str) -> None:
         """Envoie la demande au moteur et démarre le spinner."""
@@ -374,6 +456,9 @@ class PhanosApp(App[None]):
                 "  • /new, /clear  : Démarrer une nouvelle session propre\n"
                 "  • /status, /mcp : Afficher l'état du moteur, des providers et des MCP\n"
                 "  • /exit, /quit  : Fermer Phanos CLI\n"
+                "  • !commande     : Exécuter une commande shell (ex. !git status)\n"
+                "  • @chemin       : Joindre un fichier ou un dossier à la demande\n"
+                "  • [→]           : Accepter la complétion proposée\n"
                 "  • Raccourcis    : [ctrl+o] Déplier/replier les sorties d'outils · [esc] Interrompre"
             )
             return
