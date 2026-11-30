@@ -1,0 +1,21 @@
+# En-têtes HTTP — compatible Cloudflare Pages et Netlify.
+# GitHub Pages ignore ce fichier (voir AGENTS.md pour les autres hébergeurs).
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; upgrade-insecure-requests
+  Cross-Origin-Opener-Policy: same-origin
+
+/assets/*
+  Cache-Control: public, max-age=604800
+
+/assets/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Les pages HTML changent à chaque mise à jour légale : pas de cache long.
+/*.html
+  Cache-Control: public, max-age=0, must-revalidate

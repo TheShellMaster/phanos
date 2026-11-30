@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phanos — l'agent de code qui travaille dans votre terminal</title>
+  <meta name="description" content="Phanos est un agent de développement IA libre pour le terminal. Son moteur tourne sur votre machine : il lit le projet, modifie le code, lance les commandes et vérifie son travail, avec le modèle de votre choix.">
+  <meta property="og:title" content="Phanos — l'agent de code qui travaille dans votre terminal">
+  <meta property="og:description" content="Moteur agentique local, outils, permissions, sous-agents et un phénix animé. Fonctionne avec OpenRouter, Groq, Ollama, OpenAI, Anthropic…">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#f7f3ec">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M12 2.6 22 21.4H2Z%27 fill=%27none%27 stroke=%27%23c8460f%27 stroke-width=%272%27/%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/BricolageGrotesque-200_800.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/IBMPlexMono-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="home.css">
+  <noscript><style>.reveal{opacity:1!important;transform:none!important}.h-term__line{opacity:1!important}</style></noscript>
+</head>
+<body class="home">
+  <a class="skip" href="#contenu">Aller au contenu</a>
+
+  <header class="site-header">
+    <nav class="nav" aria-label="Navigation principale">
+      <a class="brand" href="index.html" aria-label="Phanos, accueil">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2.6 22 21.4H2L12 2.6Z" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M12 9.4v7.2" stroke="currentColor" stroke-width="1.5"/>
+        </svg>
+        <span>PHANOS</span>
+      </a>
+      <div class="nav__links">
+        <a href="#moteur">Moteur</a>
+        <a href="#outils">Outils</a>
+        <a href="#modeles">Modèles</a>
+        <a href="#avatar">Avatar</a>
+        <a href="#install">Installer</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="contenu">
+
+    <!-- Hero -->
+    <section class="h-hero" aria-labelledby="titre">
+      <div class="h-wrap h-hero__grid">
+        <div>
+          <p class="h-eyebrow mono">Agent de code libre · terminal</p>
+          <h1 id="titre" class="h-title">Il lit, il code,<br>il vérifie. <em>Dans votre terminal.</em></h1>
+          <p class="h-lead">Phanos est un agent de développement IA. Son moteur tourne sur votre machine, sans serveur intermédiaire : il explore le projet, modifie les fichiers, lance les commandes et recommence jusqu'à ce que la tâche soit faite. Vous choisissez le modèle et vous gardez la main sur chaque action sensible.</p>
+          <div class="h-cta">
+            <a class="btn" href="#install">Installer Phanos</a>
+            <a class="h-link" href="#moteur">Comment il travaille <span aria-hidden="true">→</span></a>
+          </div>
+          <div class="h-copy">
+            <span class="mono h-copy__dollar" aria-hidden="true">$</span>
+            <code class="mono" id="cmd-hero">uv tool install phanos-cli</code>
+            <button class="h-copy__btn mono" type="button" data-copy="cmd-hero">Copier</button>
+          </div>
+        </div>
+
+        <figure class="h-term" aria-label="Exemple de session Phanos">
+          <div class="h-term__bar"><i></i><i></i><i></i><span class="mono">phanos — ~/mon-projet</span></div>
+          <div class="h-term__body mono" id="demo">
+            <p class="h-term__line"><span class="t-acc t-b">PHANOS</span> <span class="t-mute">· groq/gpt-oss-120b · build</span></p>
+            <p class="h-term__line"><span class="t-acc">›</span> le test de slugify échoue, corrige-le</p>
+            <p class="h-term__line t-mute">✻ Réflexion…</p>
+            <p class="h-term__line"><span class="t-ok">●</span> <b>Bash</b>(pytest -q)<br><span class="t-mute">  ⎿ 1 failed, 41 passed</span></p>
+            <p class="h-term__line"><span class="t-ok">●</span> <b>Read</b>(src/utils.py)<br><span class="t-mute">  ⎿ 128 lignes</span></p>
+            <p class="h-term__line"><span class="t-ok">●</span> <b>Update</b>(src/utils.py)<br><span class="t-mute">  ⎿ </span><span class="t-del">- return s.strip</span><br><span class="t-mute">    </span><span class="t-add">+ return s.strip()</span></p>
+            <p class="h-term__line"><span class="t-ok">●</span> <b>Bash</b>(pytest -q)<br><span class="t-mute">  ⎿ 42 passed</span></p>
+            <p class="h-term__line">La fonction renvoyait la méthode au lieu de l'appeler. C'est corrigé et les 42 tests passent.<span class="h-cursor" aria-hidden="true"></span></p>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Moteur -->
+    <section class="h-section" id="moteur" aria-labelledby="titre-moteur">
+      <div class="h-wrap">
+        <p class="h-eyebrow mono reveal">01 · Le moteur</p>
+        <h2 id="titre-moteur" class="h-h2 reveal">Une vraie boucle d'agent, exécutée chez vous.</h2>
+        <p class="h-sub reveal">Chaque demande lance une boucle : le modèle réfléchit, appelle des outils, lit leurs résultats et recommence. Phanos l'exécute localement, en Python, et vous montre chaque étape au moment où elle se produit.</p>
+        <ol class="h-loop">
+          <li class="reveal"><span class="mono">01</span><h3>Contexte</h3><p>Votre demande, l'état du dépôt git et les consignes du projet (AGENTS.md, CLAUDE.md…) forment le prompt système.</p></li>
+          <li class="reveal"><span class="mono">02</span><h3>Streaming</h3><p>Texte, raisonnement et appels d'outils arrivent en direct depuis le modèle.</p></li>
+          <li class="reveal"><span class="mono">03</span><h3>Action</h3><p>Les outils indépendants tournent en parallèle. Toute action sensible passe d'abord par vos permissions.</p></li>
+          <li class="reveal"><span class="mono">04</span><h3>Vérification</h3><p>Les résultats repartent vers le modèle, qui teste, corrige, puis résume ce qui a changé.</p></li>
+        </ol>
+        <div class="h-cards">
+          <article class="h-card reveal"><h3>Permissions fines</h3><p>Pour chaque outil, une règle : <code>allow</code>, <code>ask</code> ou <code>deny</code>, et pour <code>bash</code>, une règle par motif de commande. « Toujours » retient l'autorisation pour la session.</p></article>
+          <article class="h-card reveal"><h3>Build et plan</h3><p><kbd>Tab</kbd> bascule entre l'agent qui modifie le code et l'agent plan, en lecture seule, qui explore puis propose un plan.</p></article>
+          <article class="h-card reveal"><h3>Sous-agents</h3><p>Une recherche longue est confiée à un sous-agent. Il travaille dans son propre contexte et ne renvoie que sa conclusion.</p></article>
+          <article class="h-card reveal"><h3>Garde-fou anti-boucle</h3><p>Si le même appel revient trois fois de suite, Phanos s'arrête et vous demande avant de continuer.</p></article>
+          <article class="h-card reveal"><h3>Compaction</h3><p>Quand le contexte approche de sa limite, les anciennes sorties d'outils sont élaguées, puis l'historique est résumé en point de reprise.</p></article>
+          <article class="h-card reveal"><h3>Sessions</h3><p>Chaque session est enregistrée en local. <code>phanos -c</code> reprend la dernière là où vous l'aviez laissée.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Outils -->
+    <section class="h-section h-section--alt" id="outils" aria-labelledby="titre-outils">
+      <div class="h-wrap h-split">
+        <div>
+          <p class="h-eyebrow mono reveal">02 · Les outils</p>
+          <h2 id="titre-outils" class="h-h2 reveal">Des outils faits pour ne pas casser votre code.</h2>
+          <p class="h-sub reveal"><code>edit</code> remplace un passage exact et unique, avec des replis qui tolèrent les écarts d'indentation. <code>write</code> refuse d'écraser un fichier qu'il n'a pas lu. <code>bash</code> affiche sa sortie au fil de l'eau et s'arrête proprement si vous interrompez.</p>
+          <ul class="h-tools reveal" aria-label="Outils disponibles">
+            <li><b>read</b> lignes numérotées</li><li><b>edit</b> remplacement exact</li><li><b>write</b> avec diff</li>
+            <li><b>bash</b> sortie en direct</li><li><b>grep</b> via ripgrep</li><li><b>glob</b></li><li><b>list</b></li>
+            <li><b>todowrite</b></li><li><b>webfetch</b></li><li><b>task</b> sous-agent</li>
+          </ul>
+        </div>
+        <pre class="h-code mono reveal" aria-label="Exemple de configuration"><span class="c-cmt"># ~/.config/phanos/config.json</span>
+{
+  <span class="c-key">"model"</span>: <span class="c-str">"groq/openai/gpt-oss-120b"</span>,
+  <span class="c-key">"permission"</span>: {
+    <span class="c-key">"edit"</span>: <span class="c-str">"ask"</span>,
+    <span class="c-key">"bash"</span>: {
+      <span class="c-key">"git status*"</span>: <span class="c-str">"allow"</span>,
+      <span class="c-key">"npm test*"</span>:   <span class="c-str">"allow"</span>,
+      <span class="c-key">"rm -rf*"</span>:     <span class="c-str">"deny"</span>,
+      <span class="c-key">"*"</span>:           <span class="c-str">"ask"</span>
+    }
+  }
+}</pre>
+      </div>
+    </section>
+
+    <!-- Modèles -->
+    <section class="h-section" id="modeles" aria-labelledby="titre-modeles">
+      <div class="h-wrap">
+        <p class="h-eyebrow mono reveal">03 · Les modèles</p>
+        <h2 id="titre-modeles" class="h-h2 reveal">Votre modèle, votre clé, aucun intermédiaire.</h2>
+        <p class="h-sub reveal">Phanos lit vos clés dans l'environnement ou dans <code>~/.env</code>, puis interroge chaque fournisseur pour connaître ses modèles du moment. Les modèles gratuits sont listés en premier. Un endpoint compatible OpenAI s'ajoute avec <code>/provider</code>.</p>
+        <ul class="h-prov reveal">
+          <li>OpenRouter<small>modèles :free</small></li><li>Groq<small>offre gratuite</small></li><li>Ollama<small>local</small></li>
+          <li>Ollama Cloud</li><li>OpenAI</li><li>Anthropic</li><li>Mistral</li><li>DeepSeek</li><li>Gemini</li><li>NVIDIA NIM</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Avatar -->
+    <section class="h-section h-section--dark" id="avatar" aria-labelledby="titre-avatar">
+      <div class="h-wrap h-split">
+        <div>
+          <p class="h-eyebrow mono reveal">04 · L'avatar</p>
+          <h2 id="titre-avatar" class="h-h2 reveal">Un phénix qui suit le travail.</h2>
+          <p class="h-sub reveal">Dessiné en points braille, le phénix de Phanos réagit à l'activité de l'agent. Il dort quand rien ne se passe, s'éveille quand vous écrivez, s'affaire pendant un outil, puis prend son envol quand la tâche est terminée.</p>
+          <div class="h-states reveal" role="tablist" aria-label="États de l'avatar">
+            <button type="button" role="tab" class="h-state" id="st-dort" data-state="dort" aria-selected="false" tabindex="-1">Repos</button>
+            <button type="button" role="tab" class="h-state" id="st-reveil" data-state="reveil" aria-selected="false" tabindex="-1">Éveil</button>
+            <button type="button" role="tab" class="h-state" id="st-regarde" data-state="regarde" aria-selected="false" tabindex="-1">Réflexion</button>
+            <button type="button" role="tab" class="h-state" id="st-bat" data-state="bat" aria-selected="true" tabindex="0">Outil</button>
+            <button type="button" role="tab" class="h-state" id="st-hurle" data-state="hurle" aria-selected="false" tabindex="-1">Erreur</button>
+            <button type="button" role="tab" class="h-state" id="st-vole" data-state="vole" aria-selected="false" tabindex="-1">Terminé</button>
+          </div>
+          <p class="h-state__desc reveal" id="st-desc">Pendant un outil, il bat des ailes à un rythme soutenu.</p>
+          <a class="h-link h-link--light reveal" href="cli/avatarcli.py" download>Télécharger la démo de l'avatar (Python, sans dépendance) <span aria-hidden="true">↓</span></a>
+        </div>
+        <figure class="h-shot reveal" role="tabpanel" id="st-panel" aria-labelledby="st-bat">
+          <img id="st-img" src="assets/img/cli-bat.png" width="832" height="464" alt="Le phénix braille bat des ailes dans le terminal" loading="lazy">
+        </figure>
+      </div>
+    </section>
+
+    <!-- Installer -->
+    <section class="h-section" id="install" aria-labelledby="titre-install">
+      <div class="h-wrap">
+        <p class="h-eyebrow mono reveal">05 · Installer</p>
+        <h2 id="titre-install" class="h-h2 reveal">Une commande, puis <code>phanos</code>.</h2>
+        <p class="h-sub reveal">Phanos est un paquet Python (3.11 ou plus). Chaque version publie aussi des binaires autonomes pour Linux, macOS et Windows. Ensuite, <code>phanos upgrade</code> le tient à jour.</p>
+        <div class="h-install reveal">
+          <div class="h-tabs" role="tablist" aria-label="Méthode d'installation">
+            <button type="button" role="tab" id="in-uv" data-method="uv" aria-selected="true" tabindex="0">uv</button>
+            <button type="button" role="tab" id="in-pipx" data-method="pipx" aria-selected="false" tabindex="-1">pipx</button>
+            <button type="button" role="tab" id="in-bin" data-method="bin" aria-selected="false" tabindex="-1">Binaire</button>
+          </div>
+          <div class="h-copy h-copy--big" role="tabpanel" id="in-panel" aria-labelledby="in-uv">
+            <span class="mono h-copy__dollar" aria-hidden="true">$</span>
+            <code class="mono" id="in-cmd">uv tool install phanos-cli</code>
+            <button class="h-copy__btn mono" type="button" data-copy="in-cmd">Copier</button>
+          </div>
+          <p class="h-install__hint" id="in-desc">Recommandé : uv installe Phanos dans un environnement isolé, en quelques secondes.</p>
+        </div>
+        <div class="h-usage">
+          <div class="reveal"><code class="mono">phanos</code><p>Ouvre l'interface dans le dossier courant.</p></div>
+          <div class="reveal"><code class="mono">phanos -p "explique ce dépôt"</code><p>Pose une seule question, sans interface.</p></div>
+          <div class="reveal"><code class="mono">phanos --models</code><p>Liste les modèles disponibles avec vos clés.</p></div>
+          <div class="reveal"><code class="mono">/model · /agent · /provider</code><p>Changent de modèle, d'agent ou de fournisseur en cours de session.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="h-section h-section--alt" id="faq" aria-labelledby="titre-faq">
+      <div class="h-wrap h-faq">
+        <h2 id="titre-faq" class="h-h2 reveal">Questions fréquentes</h2>
+        <div>
+          <details class="reveal"><summary>Mon code est-il envoyé quelque part ?</summary><p>Seulement au fournisseur de modèle que vous avez choisi, au moment où l'agent en a besoin. Le moteur, les sessions et la configuration restent sur votre machine. Avec Ollama en local, rien ne sort.</p></details>
+          <details class="reveal"><summary>Faut-il payer pour l'utiliser ?</summary><p>Phanos est gratuit. Vous fournissez votre propre clé. L'offre gratuite de Groq, les modèles <code>:free</code> d'OpenRouter ou un modèle Ollama local permettent de démarrer sans dépenser.</p></details>
+          <details class="reveal"><summary>Peut-il casser mon projet ?</summary><p>Par défaut, toute modification de fichier et toute commande qui n'est pas en lecture seule vous sont soumises avant exécution. L'agent plan ne peut rien modifier. Les règles se règlent dans <code>config.json</code>.</p></details>
+          <details class="reveal"><summary>Suit-il les conventions de mon projet ?</summary><p>Oui. Phanos lit <code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>PHANOS.md</code> ou <code>.cursorrules</code> en remontant depuis le dossier du projet, plus vos consignes globales dans <code>~/.config/phanos/AGENTS.md</code>.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section class="h-final" aria-labelledby="titre-final">
+      <div class="h-wrap">
+        <h2 id="titre-final" class="h-h2 reveal">Votre prochaine tâche, Phanos peut la commencer maintenant.</h2>
+        <div class="h-cta reveal"><a class="btn" href="#install">Installer Phanos</a></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__in">
+      <div class="footer__brand">
+        <a class="brand" href="index.html" aria-label="Phanos, accueil">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2.6 22 21.4H2L12 2.6Z" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M12 9.4v7.2" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+          <span>PHANOS</span>
+        </a>
+        <p>L'agent de code libre qui travaille dans votre terminal.</p>
+      </div>
+      <div>
+        <h3>Produit</h3>
+        <a href="#moteur">Le moteur</a>
+        <a href="#outils">Les outils</a>
+        <a href="#avatar">L'avatar</a>
+      </div>
+      <div>
+        <h3>Développeurs</h3>
+        <a href="#install">Installer</a>
+        <a href="https://github.com/TheShellMaster/phanos" rel="noopener">Code source</a>
+        <a href="cli/avatarcli.py" download>Démo de l'avatar</a>
+      </div>
+      <div>
+        <h3>Légal</h3>
+        <a href="mentions-legales.html">Mentions légales</a>
+        <a href="politique-de-confidentialite.html">Confidentialité</a>
+        <a href="#" data-consent-open>Réglages cookies</a>
+      </div>
+      <div class="legal">
+        <span>© 2026 Phanos · v0.1.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="home.js" defer></script>
+  <script src="consent.js" defer></script>
+</body>
+</html>
