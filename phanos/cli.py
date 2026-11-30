@@ -18,7 +18,7 @@ from phanos.ui.widgets.claude_tools.tool_call_widget import (
     TREE_CONNECTOR,
     format_tool_header,
 )
-from phanos.ui.widgets.phoenix.braille_renderer import render_braille_rich
+from phanos.ui.widgets.phoenix.petit_phenix import render_frame
 from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS
 
 
@@ -83,7 +83,7 @@ async def _list_models_cli(project_dir: str) -> int:
         await catalog.refresh(client)
         models = catalog.list_models()
 
-        phoenix_art = render_braille_rich(STARTING_DOTS, width=16, height=4, offset_x=0)
+        phoenix_art = render_frame(STARTING_DOTS)
         console.print(phoenix_art)
         console.print(
             f"[bold #FFC247]🔥 Catalogue de Modèles Phanos CLI[/] "

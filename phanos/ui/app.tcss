@@ -15,51 +15,29 @@ Screen {
 PhanosBanner {
     height: auto;
     margin-bottom: 1;
-    padding: 1 2;
-    background: #1D1B18;
-    border: round #FFC247;
 }
 
 #banner-row {
     height: auto;
-    align: left middle;
-}
-
-#banner-phoenix-box {
-    width: 34;
-    height: auto;
-    margin-right: 2;
-    align: center middle;
+    width: 1fr;
+    padding: 1 1 0 1;
 }
 
 #petit-phenix {
-    width: 30;
+    width: 16;
     height: 4;
-    content-align: center middle;
-}
-
-#banner-phoenix-caption {
-    height: 1;
-    content-align: center middle;
+    margin-right: 2;
 }
 
 #banner-info-box {
     width: 1fr;
     height: auto;
-}
-
-#banner-title {
-    height: 1;
-    margin-bottom: 1;
-}
-
-#banner-meta {
-    height: 1;
-}
-
-#banner-commands {
-    height: 1;
     margin-top: 1;
+}
+
+#banner-title, #banner-meta, #banner-commands {
+    height: 1;
+    width: 1fr;
 }
 
 .user-msg {

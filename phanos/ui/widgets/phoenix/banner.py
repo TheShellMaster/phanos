@@ -30,12 +30,7 @@ class PhanosBanner(Static):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="banner-row"):
-            with Vertical(id="banner-phoenix-box"):
-                yield self.phenix
-                yield Static(
-                    Text("✦ Phénix Braille Mobile (cliquez pour voler)", style="italic #8E8474"),
-                    id="banner-phoenix-caption",
-                )
+            yield self.phenix
             with Vertical(id="banner-info-box"):
                 yield Static("", id="banner-title")
                 yield Static("", id="banner-meta")
@@ -69,43 +64,24 @@ class PhanosBanner(Static):
         if not self.is_mounted:
             return
 
-        # 1. Title line
-        title = Text()
-        title.append("🔥 PHANOS CLI ", style="bold #FFC247")
-        title.append(f"v{__version__}", style="#D9AE62")
-        title.append("  ·  ", style="#5E584F")
-        title.append("Agent IA Terminal", style="italic #CFC1AE")
+        title = Text(no_wrap=True, overflow="ellipsis")
+        title.append("Phanos", style="bold #FFC247")
+        title.append(f" v{__version__}", style="#8E8474")
         if self.is_busy:
-            title.append("  ·  ", style="#5E584F")
-            title.append("⚡ EN VOL", style="bold #FFD979")
+            title.append("  · en vol", style="italic #FFD979")
         self.query_one("#banner-title", Static).update(title)
 
-        # 2. Active model + Free Promo badge + Provider stats
-        meta = Text()
-        meta.append("Modèle : ", style="#8E8474")
+        meta = Text(no_wrap=True, overflow="ellipsis")
         meta.append(self.active_model, style="bold #F4ECE1")
         if self.is_promo_free:
-            meta.append("  ")
-            meta.append("[GRATUIT]", style="bold #151412 on #7EC699")
-        else:
-            meta.append("  ")
-            meta.append("[PROVIDER CONNECTÉ]", style="bold #151412 on #7EC699")
-        meta.append(
-            f"   ({self.providers_count} providers · {self.models_count} modèles)",
-            style="#8E8474",
-        )
+            meta.append("  gratuit", style="#7EC699")
+        meta.append(f"  ·  {self.providers_count} providers · {self.models_count} modèles", style="#8E8474")
         self.query_one("#banner-meta", Static).update(meta)
 
-        # 3. Quick commands line
-        cmds = Text()
-        cmds.append("Commandes : ", style="#8E8474")
-        for cmd, desc in (
-            ("/model", "changer de modèle"),
-            ("/provider", "ajouter/gérer clés API"),
-            ("/agent", "build ⇄ plan"),
-            ("/new", "nouvelle session"),
-            ("/help", "aide"),
-        ):
-            cmds.append(cmd, style="bold #FFC247")
-            cmds.append(f" {desc}  ", style="#9E9484")
+        cmds = Text(no_wrap=True, overflow="ellipsis")
+        cmds.append("Tapez ", style="#8E8474")
+        cmds.append("/help", style="bold #FFC247")
+        cmds.append(" pour l'aide · ", style="#8E8474")
+        cmds.append("Tab", style="bold #FFC247")
+        cmds.append(" build ⇄ plan", style="#8E8474")
         self.query_one("#banner-commands", Static).update(cmds)

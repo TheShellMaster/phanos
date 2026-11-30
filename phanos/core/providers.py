@@ -120,6 +120,11 @@ class ProviderCatalog:
             if found is not None:
                 return found
         models = self.list_models()
+        # Modèles connus pour bien gérer les appels d'outils, par ordre de préférence.
+        for wanted in PREFERRED_DEFAULTS:
+            found = self.find_model(wanted)
+            if found is not None:
+                return found
         for provider in ("groq", "openrouter", "ollama-cloud", "ollama"):
             for e in models:
                 if e.provider_id == provider and e.is_promo_free and e.supports_tool_call:
@@ -131,6 +136,16 @@ class ProviderCatalog:
             return models[0]
         return ModelEntry(provider_id="aucun", provider_name="Aucun provider", model_id="connectez-un-provider",
                           display_name="Aucun modèle : tapez /provider")
+
+
+PREFERRED_DEFAULTS = (
+    "groq/openai/gpt-oss-120b",
+    "groq/moonshotai/kimi-k2-instruct-0905",
+    "groq/llama-3.3-70b-versatile",
+    "openrouter/qwen/qwen3-coder:free",
+    "openrouter/openai/gpt-oss-120b:free",
+    "ollama-cloud/gpt-oss:120b",
+)
 
 
 async def discover_openai_compatible_models(base_url: str, api_key: str = "") -> list[str]:

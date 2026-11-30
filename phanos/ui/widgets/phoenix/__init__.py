@@ -1,7 +1,6 @@
-"""Braille Phoenix mascot (`PetitPhenix`) and welcome banner widgets."""
+"""Petit phénix braille et bannière d'accueil."""
 
 from phanos.ui.widgets.phoenix.banner import PhanosBanner
-from phanos.ui.widgets.phoenix.braille_renderer import render_braille, render_braille_rich
-from phanos.ui.widgets.phoenix.petit_phenix import PetitPhenix
+from phanos.ui.widgets.phoenix.petit_phenix import PetitPhenix, render_frame
 
-__all__ = ["PetitPhenix", "PhanosBanner", "render_braille", "render_braille_rich"]
+__all__ = ["PetitPhenix", "PhanosBanner", "render_frame"]

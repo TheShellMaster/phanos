@@ -21,10 +21,12 @@ class TestPhanosTUI(unittest.IsolatedAsyncioTestCase):
             phenix = app.query_one("#petit-phenix", PetitPhenix)
             art = phenix.render_plain()
             self.assertEqual(len(art.split("\n")), 4)
-            start_x = phenix.offset_x
+            phenix.set_activity("tool")
+            frames = set()
             for _ in range(6):
                 phenix.step_once()
-            self.assertNotEqual(start_x, phenix.offset_x)
+                frames.add(phenix.render_plain())
+            self.assertGreater(len(frames), 3)
 
             # 2. Verify Claude Code Tool Widgets (Bash, Read, Update diff)
             await app._handle_part_updated(
