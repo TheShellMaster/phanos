@@ -21,8 +21,17 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.suggester import Suggester
 from textual.widgets import Input, Static
 
-SLASH_COMMANDS = ["/help", "/model", "/models", "/free", "/agent", "/todo", "/provider",
-                  "/connect", "/new", "/clear", "/status", "/mcp", "/exit", "/quit"]
+SLASH_COMMANDS = ["/help", "/model", "/models", "/free", "/agent", "/todo", "/provider", "/connect",
+                  "/new", "/clear", "/sessions", "/resume", "/rename", "/fork", "/undo", "/redo",
+                  "/copy", "/export", "/compact", "/editor", "/init", "/details", "/status", "/mcp",
+                  "/exit", "/quit"]
+
+
+INIT_PROMPT = (
+    "Analyse ce dépôt (structure, langages, commandes de build/test/lint, conventions de code) puis crée "
+    "ou mets à jour un fichier AGENTS.md à la racine. Il doit être court et utile à un agent : commandes "
+    "exactes, organisation des dossiers, conventions et pièges à connaître. N'invente rien."
+)
 
 
 class PromptSuggester(Suggester):
@@ -52,11 +61,27 @@ class PromptSuggester(Suggester):
         return value[: len(value) - len(word)] + "@" + prefix + names[0]
 
 from phanos.engine import PhanosEngine
+from phanos.engine.prompt import SUMMARY_PREFIX
 from phanos.core.providers import ModelEntry, ProviderCatalog
-from phanos.ui.modals import ModelSelectModal, PermissionModal, ProviderManagerModal
+from phanos.ui.modals import (ActionMenuModal, ModelSelectModal, PermissionModal, ProviderManagerModal,
+                              SessionListModal)
 from phanos.ui.widgets.claude_tools.star_spinner import ClaudeStarSpinner
 from phanos.ui.widgets.claude_tools.tool_call_widget import ClaudeToolWidget
 from phanos.ui.widgets.phoenix.banner import PhanosBanner
+
+
+class UserMessage(Static):
+    """Demande de l'utilisateur ; un clic ouvre ses options (copier, modifier, revenir, bifurquer)."""
+
+    def __init__(self, text: str, turn: int, **kwargs: Any) -> None:
+        msg = Text()
+        msg.append("❯ ", style="bold #FFC247")
+        msg.append(text, style="bold #F4ECE1")
+        super().__init__(msg, classes="user-msg", **kwargs)
+        self.text, self.turn = text, turn
+
+    async def on_click(self) -> None:
+        await self.app.open_message_menu(self)  # type: ignore[attr-defined]
 
 
 class AssistantTextWidget(Static):
@@ -81,6 +106,9 @@ class AssistantTextWidget(Static):
     @property
     def raw_text(self) -> str:
         return self._text_content
+
+    async def on_click(self) -> None:
+        await self.app.open_message_menu(self)  # type: ignore[attr-defined]
 
     def _render_md(self) -> None:
         content = self._text_content.strip()
@@ -133,6 +161,9 @@ class PhanosApp(App[None]):
         Binding("ctrl+o", "toggle_tool_details", "Détails outils (ctrl+o)", show=True),
         Binding("f2", "open_model_modal", "Modèles (/model)", show=True),
         Binding("ctrl+n", "new_session", "Nouvelle session", show=True),
+        Binding("f3", "open_sessions", "Sessions", show=True),
+        Binding("f4", "open_editor", "Éditeur", show=True),
+        Binding("ctrl+z", "undo", "Annuler", show=False),
         Binding("tab", "toggle_agent", "build/plan", show=True, priority=True),
         Binding("ctrl+c", "quit_or_interrupt", "Quitter", show=True),
     ]
@@ -168,6 +199,8 @@ class PhanosApp(App[None]):
         self._user_message_ids: set[str] = set()
         self._sse_task: asyncio.Task[None] | None = None
         self._activity: str = "idle"
+        self._turns: int = 0
+        self._redo_stack: list[list[dict[str, Any]]] = []
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="main-scroll"):
@@ -219,6 +252,8 @@ class PhanosApp(App[None]):
             if not self.session_id:
                 created = await self.client.create_session()
                 self.session_id = str(created.get("id") or "")
+            else:
+                await self._render_history()
 
             self._sync_banner_and_footer()
             self._sse_task = asyncio.create_task(self._consume_sse_events())
@@ -265,12 +300,15 @@ class PhanosApp(App[None]):
         scroll = self.query_one("#main-scroll", VerticalScroll)
         scroll.scroll_end(animate=False)
 
-    def _append_user_message(self, content: str) -> None:
+    def _append_user_message(self, content: str, turn: int | None = None) -> None:
         scroll = self.query_one("#main-scroll", VerticalScroll)
-        msg = Text()
-        msg.append("❯ ", style="bold #FFC247")
-        msg.append(content, style="bold #F4ECE1")
-        scroll.mount(Static(msg, classes="user-msg"))
+        if turn is None:
+            msg = Text()
+            msg.append("❯ ", style="bold #FFC247")
+            msg.append(content, style="bold #F4ECE1")
+            scroll.mount(Static(msg, classes="user-msg"))
+        else:
+            scroll.mount(UserMessage(content, turn))
         self._scroll_to_bottom()
 
     def _append_system_notice(self, message: str, is_error: bool = False) -> None:
@@ -343,7 +381,10 @@ class PhanosApp(App[None]):
 
     async def submit_user_prompt(self, prompt_text: str) -> None:
         """Envoie la demande au moteur et démarre le spinner."""
-        self._append_user_message(prompt_text)
+        shown = prompt_text.split("\n\n<fichier ", 1)[0].split("\n\n<dossier ", 1)[0]
+        self._append_user_message(shown, turn=self._turns)
+        self._turns += 1
+        self._redo_stack.clear()
 
         if not self.session_id:
             try:
@@ -445,6 +486,48 @@ class PhanosApp(App[None]):
             )
             return
 
+        if cmd in ("/sessions", "/resume"):
+            await self.action_open_sessions()
+            return
+        if cmd == "/rename":
+            if not arg:
+                self._append_system_notice("Usage : /rename <nouveau titre>", is_error=True)
+            else:
+                self.client.rename_session(self.session_id, arg)
+                self._append_system_notice(f"✓ Session renommée : {arg}")
+            return
+        if cmd == "/fork":
+            await self._fork(None)
+            return
+        if cmd == "/undo":
+            await self.action_undo()
+            return
+        if cmd == "/redo":
+            await self._redo()
+            return
+        if cmd == "/copy":
+            texts = [w.raw_text for w in self.query(AssistantTextWidget) if w.raw_text.strip()]
+            if texts:
+                self._copy(texts[-1], "Dernière réponse copiée")
+            else:
+                self._append_system_notice("Rien à copier pour l'instant.", is_error=True)
+            return
+        if cmd == "/export":
+            self._export(arg)
+            return
+        if cmd == "/compact":
+            await self._compact()
+            return
+        if cmd == "/editor":
+            self.action_open_editor()
+            return
+        if cmd == "/details":
+            self.action_toggle_tool_details()
+            return
+        if cmd == "/init":
+            await self.submit_user_prompt(INIT_PROMPT)
+            return
+
         if cmd == "/help":
             self._append_system_notice(
                 "🔥 Commandes Phanos CLI :\n"
@@ -454,6 +537,17 @@ class PhanosApp(App[None]):
                 "  • /todo         : Afficher la liste de tâches de l'agent\n"
                 "  • /provider     : Connecter une clé API ou ajouter un serveur OpenAI-compatible (avec /models)\n"
                 "  • /new, /clear  : Démarrer une nouvelle session propre\n"
+                "  • /sessions     : Lister, reprendre ou supprimer les sessions · [F3]\n"
+                "  • /rename titre : Renommer la session\n"
+                "  • /fork         : Copier la session dans une nouvelle branche\n"
+                "  • /undo, /redo  : Retirer / rétablir le dernier échange · [ctrl+z]\n"
+                "  • /copy         : Copier la dernière réponse\n"
+                "  • /export [md|json] [fichier] : Exporter la conversation\n"
+                "  • /compact      : Résumer l'historique pour libérer du contexte\n"
+                "  • /editor       : Écrire la demande dans $EDITOR · [F4]\n"
+                "  • /init         : Générer un AGENTS.md pour ce projet\n"
+                "  • /details      : Déplier les sorties d'outils · [ctrl+o]\n"
+                "  • Clic sur un message : copier, modifier, revenir à ce point, bifurquer\n"
                 "  • /status, /mcp : Afficher l'état du moteur, des providers et des MCP\n"
                 "  • /exit, /quit  : Fermer Phanos CLI\n"
                 "  • !commande     : Exécuter une commande shell (ex. !git status)\n"
@@ -471,6 +565,197 @@ class PhanosApp(App[None]):
             f"⚠ Commande inconnue : {cmd}. Tapez /help pour voir les commandes disponibles.",
             is_error=True,
         )
+
+    # ------------------------------------------------------------------ sessions & messages
+    async def _clear_conversation(self) -> None:
+        self._part_types.clear()
+        self._text_widgets.clear()
+        self._reasoning_widgets.clear()
+        self._tool_widgets.clear()
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        for child in list(scroll.children):
+            if child.id != "phanos-banner":
+                await child.remove()
+
+    async def _render_history(self) -> None:
+        """Réaffiche les messages enregistrés de la session courante."""
+        await self._clear_conversation()
+        scroll = self.query_one("#main-scroll", VerticalScroll)
+        turn = 0
+        for m in self.client.history(self.session_id):
+            role, content = m.get("role"), str(m.get("content") or "")
+            if role == "user":
+                if content.startswith(SUMMARY_PREFIX):
+                    self._append_system_notice("⟲ Historique compacté (résumé)")
+                    continue
+                shown = content.split("\n\n<fichier ", 1)[0].split("\n\n<dossier ", 1)[0]
+                scroll.mount(UserMessage(shown, turn))
+                turn += 1
+            elif role == "assistant":
+                if content.strip():
+                    w = AssistantTextWidget(f"hist-{id(m)}", content)
+                    scroll.mount(w)
+                for c in m.get("tool_calls") or []:
+                    fn = c.get("function") or {}
+                    args = str(fn.get("arguments") or "")
+                    line = Text("⏺ ", style="#7FB77E")
+                    line.append(str(fn.get("name", "?")), style="bold")
+                    line.append(f"({args[:90]}{'…' if len(args) > 90 else ''})", style="#8E8474")
+                    scroll.mount(Static(line, classes="system-notice"))
+        self._turns = turn
+        info = self.client.session_info(self.session_id)
+        if turn:
+            self._append_system_notice(f"↺ Session reprise : {info['title']} ({turn} échange(s))")
+        self._scroll_to_bottom()
+
+    async def action_open_sessions(self) -> None:
+        sessions = await self.client.list_sessions()
+        if not sessions:
+            self._append_system_notice("Aucune session enregistrée pour ce dossier.")
+            return
+
+        async def done(result: tuple[str, str] | None) -> None:
+            if not result:
+                return
+            kind, sid = result
+            if kind == "delete":
+                if sid == self.session_id:
+                    self._append_system_notice("Impossible de supprimer la session ouverte.", is_error=True)
+                    return
+                self.client.delete_session(sid)
+                self._append_system_notice("🗑 Session supprimée.")
+                await self.action_open_sessions()
+                return
+            if self.is_busy:
+                await self.action_interrupt_generation()
+            self.session_id = sid
+            self._redo_stack.clear()
+            await self._render_history()
+
+        self.push_screen(SessionListModal(sessions, self.session_id), done)
+
+    async def open_message_menu(self, widget: Static) -> None:
+        if isinstance(widget, UserMessage):
+            actions = [("copy", "Copier le message"), ("edit", "Modifier et renvoyer"),
+                       ("revert", "Revenir avant ce message (le retirer avec la suite)"),
+                       ("fork", "Bifurquer : nouvelle session jusqu'à ce message")]
+            title, text = "Options du message", widget.text
+        else:
+            actions = [("copy", "Copier la réponse"), ("export", "Exporter toute la conversation (Markdown)")]
+            title, text = "Options de la réponse", widget.raw_text  # type: ignore[attr-defined]
+        sub = " ".join(text.split())[:90]
+
+        async def done(key: str | None) -> None:
+            if key == "copy":
+                self._copy(text, "Copié dans le presse-papiers")
+            elif key == "export":
+                self._export("")
+            elif key == "edit" and isinstance(widget, UserMessage):
+                if await self._revert_to(widget.turn):
+                    inp = self.query_one("#prompt-input", Input)
+                    inp.value = widget.text
+                    inp.cursor_position = len(widget.text)
+                    inp.focus()
+            elif key == "revert" and isinstance(widget, UserMessage):
+                await self._revert_to(widget.turn)
+            elif key == "fork" and isinstance(widget, UserMessage):
+                await self._fork(widget.turn + 1)
+
+        self.push_screen(ActionMenuModal(title, sub, actions), done)
+
+    async def _revert_to(self, turn: int) -> bool:
+        try:
+            removed = self.client.truncate_at_turn(self.session_id, turn)
+        except (RuntimeError, IndexError) as exc:
+            self._append_system_notice(f"✗ {exc}", is_error=True)
+            return False
+        self._redo_stack.append(removed)
+        await self._render_history()
+        self._append_system_notice("↶ Retiré de la conversation (/redo pour rétablir). "
+                                   "Les fichiers déjà modifiés sur le disque ne sont pas restaurés.")
+        return True
+
+    async def action_undo(self) -> None:
+        if self._turns == 0:
+            self._append_system_notice("Rien à annuler.", is_error=True)
+            return
+        await self._revert_to(self._turns - 1)
+
+    async def _redo(self) -> None:
+        if not self._redo_stack:
+            self._append_system_notice("Rien à rétablir.", is_error=True)
+            return
+        self.client.restore_messages(self.session_id, self._redo_stack.pop())
+        await self._render_history()
+        self._append_system_notice("↷ Échange rétabli.")
+
+    async def _fork(self, turn: int | None) -> None:
+        if self.is_busy:
+            self._append_system_notice("Interrompez la génération en cours d'abord (esc).", is_error=True)
+            return
+        info = self.client.fork_session(self.session_id, turn)
+        self.session_id = info["id"]
+        self._redo_stack.clear()
+        await self._render_history()
+        self._append_system_notice(f"⑂ Nouvelle session : {info['title']}")
+
+    def _copy(self, text: str, label: str) -> None:
+        self.copy_to_clipboard(text)
+        try:
+            import shutil, subprocess
+            for tool in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
+                if shutil.which(tool[0]):
+                    subprocess.run(tool, input=text.encode(), timeout=3, check=False)
+                    break
+        except Exception:
+            pass
+        self._append_system_notice(f"⧉ {label}")
+
+    def _export(self, arg: str) -> None:
+        parts = arg.split()
+        fmt = "json" if parts and parts[0].lower() == "json" else "md"
+        if parts and parts[0].lower() in ("md", "json", "markdown"):
+            parts = parts[1:]
+        name = parts[0] if parts else f"phanos-{self.session_id}.{'json' if fmt == 'json' else 'md'}"
+        path = Path(name).expanduser()
+        if not path.is_absolute():
+            path = self.project_root / path
+        try:
+            path.write_text(self.client.export_session(self.session_id, fmt), encoding="utf-8")
+        except OSError as exc:
+            self._append_system_notice(f"✗ Export impossible : {exc}", is_error=True)
+            return
+        self._append_system_notice(f"⤓ Conversation exportée : {path}")
+
+    async def _compact(self) -> None:
+        self._set_busy_state(True, status_label="Compaction…")
+        try:
+            ok = await self.client.compact_now(self.session_id, self.current_model.effective_backend_provider_id,
+                                               self.current_model.model_id)
+        except Exception as exc:
+            self._append_system_notice(f"✗ Compaction impossible : {exc}", is_error=True)
+            ok = None
+        self._set_busy_state(False)
+        if ok:
+            self._redo_stack.clear()
+            await self._render_history()
+            self._append_system_notice("⟲ Historique résumé.")
+        elif ok is False:
+            self._append_system_notice("Historique trop court pour être compacté.")
+
+    def action_open_editor(self) -> None:
+        import os, shlex, subprocess, tempfile
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"
+        inp = self.query_one("#prompt-input", Input)
+        with tempfile.NamedTemporaryFile("w+", suffix=".md", delete=False) as f:
+            f.write(inp.value)
+            tmp = f.name
+        with self.suspend():
+            subprocess.run([*shlex.split(editor), tmp], check=False)
+        text = Path(tmp).read_text(encoding="utf-8").strip()
+        Path(tmp).unlink(missing_ok=True)
+        if text:
+            self.call_later(self.submit_user_prompt, self._expand_mentions(text))
 
     def action_open_model_modal(self, promo_only: bool = False) -> None:
         """Open the interactive `/model` selection modal."""
@@ -530,6 +815,8 @@ class PhanosApp(App[None]):
             if child.id != "phanos-banner":
                 await child.remove()
 
+        self._turns = 0
+        self._redo_stack.clear()
         self._set_busy_state(False)
         self._append_system_notice(f"✦ Nouvelle session initialisée ({self.session_id})")
 

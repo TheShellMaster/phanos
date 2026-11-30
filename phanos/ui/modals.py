@@ -246,3 +246,102 @@ class PermissionModal(ModalScreen[str]):
     @on(Button.Pressed, "#btn-reject")
     def action_reject(self) -> None:
         self.dismiss("reject")
+
+
+class ActionMenuModal(ModalScreen[str | None]):
+    """Menu d'actions générique (options d'un message, etc.). Renvoie la clé choisie."""
+
+    BINDINGS = [Binding("escape", "cancel", "Fermer", show=True)]
+
+    def __init__(self, title: str, subtitle: str, actions: list[tuple[str, str]], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._title, self._subtitle, self._actions = title, subtitle, actions
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal-dialog"):
+            yield Label(self._title, id="modal-title")
+            yield Label(self._subtitle, id="modal-subtitle")
+            yield OptionList(*[Option(label, id=key) for key, label in self._actions], id="action-list")
+
+    def on_mount(self) -> None:
+        self.query_one("#action-list", OptionList).focus()
+
+    @on(OptionList.OptionSelected, "#action-list")
+    def _picked(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(event.option.id)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class SessionListModal(ModalScreen[tuple[str, str] | None]):
+    """`/sessions` : reprendre (Entrée), supprimer (d), filtrer en tapant."""
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Fermer", show=True),
+        Binding("ctrl+d", "delete", "Supprimer", show=True),
+    ]
+
+    def __init__(self, sessions: list[dict[str, Any]], current_id: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._sessions = sessions
+        self._current = current_id
+        self._shown: list[dict[str, Any]] = []
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal-dialog"):
+            yield Label(f"Sessions de ce dossier ({len(self._sessions)})", id="modal-title")
+            yield Label("Entrée : reprendre · ctrl+d : supprimer · Échap : fermer", id="modal-subtitle")
+            yield Input(placeholder="Filtrer par titre…", id="session-filter")
+            yield OptionList(id="session-list")
+
+    def on_mount(self) -> None:
+        self._fill("")
+        self.query_one("#session-filter", Input).focus()
+
+    def _fill(self, query: str) -> None:
+        import time as _t
+        ol = self.query_one("#session-list", OptionList)
+        ol.clear_options()
+        q = query.lower()
+        self._shown = [s for s in self._sessions if q in str(s.get("title", "")).lower()]
+        for s in self._shown:
+            when = _t.strftime("%d/%m %H:%M", _t.localtime(s.get("time", {}).get("updated", 0)))
+            mark = "● " if s["id"] == self._current else "  "
+            label = Text(mark, style="#FFC247")
+            label.append(str(s.get("title") or "Sans titre")[:70], style="bold")
+            label.append(f"   {when}", style="#8E8474")
+            ol.add_option(Option(label, id=s["id"]))
+        if self._shown:
+            ol.highlighted = 0
+
+    @on(Input.Changed, "#session-filter")
+    def _filter(self, event: Input.Changed) -> None:
+        self._fill(event.value)
+
+    @on(Input.Submitted, "#session-filter")
+    def _submit(self) -> None:
+        ol = self.query_one("#session-list", OptionList)
+        if ol.highlighted is not None and self._shown:
+            self.dismiss(("open", self._shown[ol.highlighted]["id"]))
+
+    def on_key(self, event: Any) -> None:
+        if event.key in ("up", "down"):
+            ol = self.query_one("#session-list", OptionList)
+            if event.key == "up":
+                ol.action_cursor_up()
+            else:
+                ol.action_cursor_down()
+            event.stop()
+
+    @on(OptionList.OptionSelected, "#session-list")
+    def _picked(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(("open", str(event.option.id)))
+
+    def action_delete(self) -> None:
+        ol = self.query_one("#session-list", OptionList)
+        if ol.highlighted is not None and self._shown:
+            self.dismiss(("delete", self._shown[ol.highlighted]["id"]))
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)

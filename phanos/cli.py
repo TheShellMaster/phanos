@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+from pathlib import Path
+import sys
 
 from rich.console import Console
 from rich.text import Text
@@ -66,6 +68,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Lister tous les modèles découverts (providers connectés) et quitter",
     )
+    parser.add_argument("--sessions", action="store_true",
+                        help="Lister les sessions enregistrées du répertoire et quitter")
+    parser.add_argument("--export", metavar="SESSION", default=None,
+                        help="Exporter une session (identifiant ou 'last') et quitter")
+    parser.add_argument("-f", "--format", choices=["md", "json"], default="md",
+                        help="Format d'export (défaut : md)")
+    parser.add_argument("-o", "--output", default=None,
+                        help="Fichier de sortie de l'export (défaut : sortie standard)")
     parser.add_argument(
         "--version",
         action="version",
@@ -205,10 +215,49 @@ async def _run_single_prompt_cli(
         await client.close()
 
 
+def _sessions_cli(project_dir: str) -> int:
+    import time
+    engine = PhanosEngine(project_dir=project_dir)
+    sessions = engine.store.list(engine.project_dir)
+    if not sessions:
+        print("Aucune session pour ce dossier.")
+        return 0
+    for s in sessions:
+        when = time.strftime("%d/%m/%Y %H:%M", time.localtime(s.updated))
+        turns = sum(1 for m in s.messages if m.get("role") == "user")
+        print(f"{s.id}  {when}  {turns:>3} msg  {s.title}")
+    return 0
+
+
+def _export_cli(project_dir: str, sid: str, fmt: str, output: str | None) -> int:
+    engine = PhanosEngine(project_dir=project_dir)
+    if sid == "last":
+        sessions = engine.store.list(engine.project_dir)
+        if not sessions:
+            print("Aucune session pour ce dossier.", file=sys.stderr)
+            return 1
+        sid = sessions[0].id
+    if engine.store.load(sid) is None:
+        print(f"Session introuvable : {sid}", file=sys.stderr)
+        return 1
+    text = engine.export_session(sid, fmt)
+    if output:
+        Path(output).write_text(text, encoding="utf-8")
+        print(f"Exporté : {output}", file=sys.stderr)
+    else:
+        print(text)
+    return 0
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     project_dir = os.path.abspath(args.project_dir)
+
+    if args.sessions:
+        raise SystemExit(_sessions_cli(project_dir))
+    if args.export:
+        raise SystemExit(_export_cli(project_dir, args.export, args.format, args.output))
 
     if args.models:
         raise SystemExit(asyncio.run(_list_models_cli(project_dir)))

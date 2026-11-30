@@ -103,6 +103,10 @@ class SessionStore:
                 s = Session.from_json(json.loads(p.read_text(encoding="utf-8")))
             except (OSError, json.JSONDecodeError, KeyError):
                 continue
+            if not s.messages:
+                if time.time() - s.updated > 60:
+                    p.unlink(missing_ok=True)  # session vide abandonnée
+                continue
             if directory is None or s.directory == directory:
                 out.append(s)
         out.sort(key=lambda s: s.updated, reverse=True)
@@ -218,6 +222,111 @@ class PhanosEngine:
 
     async def get_messages(self, session_id: str, limit: int = 50) -> list[dict[str, Any]]:
         return self._session(session_id).messages[-limit:]
+
+    # ------------------------------------------------------------------ gestion des sessions
+    def is_running(self, session_id: str) -> bool:
+        task = self._running.get(session_id)
+        return bool(task and not task.done())
+
+    def _user_positions(self, s: Session) -> list[int]:
+        return [i for i, m in enumerate(s.messages)
+                if m.get("role") == "user" and not str(m.get("content") or "").startswith(SUMMARY_PREFIX)]
+
+    def session_info(self, session_id: str) -> dict[str, Any]:
+        s = self._session(session_id)
+        return {**s.info(), "messages": len(s.messages), "turns": len(self._user_positions(s))}
+
+    def history(self, session_id: str) -> list[dict[str, Any]]:
+        """Messages bruts de la session (pour réafficher une session reprise)."""
+        return list(self._session(session_id).messages)
+
+    def truncate_at_turn(self, session_id: str, turn: int) -> list[dict[str, Any]]:
+        """Supprime le tour `turn` (0 = première demande) et tout ce qui suit. Renvoie ce qui a été retiré."""
+        if self.is_running(session_id):
+            raise RuntimeError("Interrompez la génération en cours d'abord (esc).")
+        s = self._session(session_id)
+        pos = self._user_positions(s)
+        if not 0 <= turn < len(pos):
+            raise IndexError("Message introuvable.")
+        removed = s.messages[pos[turn]:]
+        del s.messages[pos[turn]:]
+        self.store.save(s)
+        return removed
+
+    def restore_messages(self, session_id: str, messages: list[dict[str, Any]]) -> None:
+        s = self._session(session_id)
+        s.messages.extend(messages)
+        self.store.save(s)
+
+    def fork_session(self, session_id: str, turn: int | None = None) -> dict[str, Any]:
+        """Nouvelle session contenant l'historique jusqu'au tour `turn` exclu (tout si None)."""
+        src = self._session(session_id)
+        pos = self._user_positions(src)
+        cut = len(src.messages) if turn is None or turn >= len(pos) else pos[turn]
+        new = Session(_id("ses"), src.directory, f"{src.title} (bifurcation)")
+        new.messages = json.loads(json.dumps(src.messages[:cut]))
+        new.agent = src.agent
+        self.sessions[new.id] = new
+        self.store.save(new)
+        return new.info()
+
+    def rename_session(self, session_id: str, title: str) -> None:
+        s = self._session(session_id)
+        s.title = title.strip() or s.title
+        self.store.save(s)
+
+    def delete_session(self, session_id: str) -> None:
+        self.sessions.pop(session_id, None)
+        (self.store.root / f"{session_id}.json").unlink(missing_ok=True)
+
+    async def compact_now(self, session_id: str, provider_id: str, model_id: str) -> bool:
+        if self.is_running(session_id):
+            raise RuntimeError("Interrompez la génération en cours d'abord (esc).")
+        s = self._session(session_id)
+        before = len(s.messages)
+        last_user = max((i for i, m in enumerate(s.messages) if m.get("role") == "user"), default=0)
+        head = s.messages[:last_user] or s.messages[:]
+        if len(head) < 2:
+            return False
+        summary = ""
+        async for kind, value in self.registry.stream_chat(
+                provider_id, model_id,
+                [{"role": "system", "content": "Vous résumez une session de développement."}, *head,
+                 {"role": "user", "content": COMPACTION_PROMPT}]):
+            if kind == "text":
+                summary += value
+        if not summary.strip():
+            return False
+        tail = s.messages[len(head):]
+        s.messages[:] = [{"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
+                         {"role": "assistant", "content": "Compris, je reprends à partir de ce point."}, *tail]
+        self.store.save(s)
+        return len(s.messages) < before
+
+    def export_session(self, session_id: str, fmt: str = "md") -> str:
+        s = self._session(session_id)
+        if fmt == "json":
+            return json.dumps(s.to_json(), ensure_ascii=False, indent=2)
+        date = time.strftime("%d/%m/%Y %H:%M", time.localtime(s.created))
+        out = [f"# {s.title}", "", f"- Session : `{s.id}`", f"- Dossier : `{s.directory}`",
+               f"- Créée le : {date}", f"- Agent : {s.agent}", ""]
+        for m in s.messages:
+            role, content = m.get("role"), str(m.get("content") or "")
+            if role == "user":
+                if content.startswith(SUMMARY_PREFIX):
+                    out += ["## Résumé (compaction)", "", content[len(SUMMARY_PREFIX):].strip(), ""]
+                else:
+                    out += ["## Vous", "", content, ""]
+            elif role == "assistant":
+                if content.strip():
+                    out += ["## Phanos", "", content, ""]
+                for c in m.get("tool_calls") or []:
+                    fn = c.get("function") or {}
+                    out += [f"**Outil** `{fn.get('name', '?')}`", "", "```json", str(fn.get("arguments", "")), "```", ""]
+            elif role == "tool":
+                body = content if len(content) < 4000 else content[:4000] + "\n[…tronqué]"
+                out += ["<details><summary>Résultat</summary>", "", "```", body, "```", "", "</details>", ""]
+        return "\n".join(out)
 
     def set_agent(self, session_id: str, agent: str) -> None:
         if agent in AGENTS and AGENTS[agent].mode == "primary":
