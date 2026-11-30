@@ -58,7 +58,7 @@
           </div>
         </div>
 
-        <figure class="h-term" aria-label="Exemple de session Phanos">
+        <figure class="h-term" data-drift="-0.06" aria-label="Exemple de session Phanos">
           <div class="h-term__bar"><i></i><i></i><i></i><span class="mono">phanos — ~/mon-projet</span></div>
           <div class="h-term__body mono" id="demo">
             <p class="h-term__line"><span class="t-acc t-b">PHANOS</span> <span class="t-mute">· groq/gpt-oss-120b · build</span></p>
@@ -71,6 +71,19 @@
             <p class="h-term__line">La fonction renvoyait la méthode au lieu de l'appeler. C'est corrigé et les 42 tests passent.<span class="h-cursor" aria-hidden="true"></span></p>
           </div>
         </figure>
+      </div>
+    </section>
+
+    <!-- Scène : le phénix s'envole au fil du défilement -->
+    <section class="h-stage" id="envol" aria-label="Le phénix de Phanos prend son envol">
+      <div class="h-stage__pin">
+        <canvas class="h-stage__embers" id="embers" aria-hidden="true"></canvas>
+        <pre class="h-stage__bird mono" id="stage-bird" aria-hidden="true"></pre>
+        <div class="h-stage__words">
+          <p class="h-stage__w" data-at="0.08">Une demande.</p>
+          <p class="h-stage__w" data-at="0.34">Des outils qui tournent.</p>
+          <p class="h-stage__w" data-at="0.6">Un code qui passe les tests.</p>
+        </div>
       </div>
     </section>
 
@@ -145,20 +158,22 @@
         <div>
           <p class="h-eyebrow mono reveal">04 · L'avatar</p>
           <h2 id="titre-avatar" class="h-h2 reveal">Un phénix qui suit le travail.</h2>
-          <p class="h-sub reveal">Dessiné en points braille, le phénix de Phanos réagit à l'activité de l'agent. Il dort quand rien ne se passe, s'éveille quand vous écrivez, s'affaire pendant un outil, puis prend son envol quand la tâche est terminée.</p>
+          <p class="h-sub reveal">Dessiné en points braille, le phénix de Phanos réagit à l'activité de l'agent. Il respire et cligne de l'œil au repos, lève la tête quand le modèle réfléchit, bat des ailes pendant un outil et se dresse en cas d'erreur. Ce que vous voyez ici est la même animation que dans le terminal.</p>
           <div class="h-states reveal" role="tablist" aria-label="États de l'avatar">
-            <button type="button" role="tab" class="h-state" id="st-dort" data-state="dort" aria-selected="false" tabindex="-1">Repos</button>
-            <button type="button" role="tab" class="h-state" id="st-reveil" data-state="reveil" aria-selected="false" tabindex="-1">Éveil</button>
-            <button type="button" role="tab" class="h-state" id="st-regarde" data-state="regarde" aria-selected="false" tabindex="-1">Réflexion</button>
-            <button type="button" role="tab" class="h-state" id="st-bat" data-state="bat" aria-selected="true" tabindex="0">Outil</button>
-            <button type="button" role="tab" class="h-state" id="st-hurle" data-state="hurle" aria-selected="false" tabindex="-1">Erreur</button>
-            <button type="button" role="tab" class="h-state" id="st-vole" data-state="vole" aria-selected="false" tabindex="-1">Terminé</button>
+            <button type="button" role="tab" class="h-state" id="st-idle" data-state="idle" aria-selected="false" tabindex="-1">Repos</button>
+            <button type="button" role="tab" class="h-state" id="st-thinking" data-state="thinking" aria-selected="false" tabindex="-1">Réflexion</button>
+            <button type="button" role="tab" class="h-state" id="st-tool" data-state="tool" aria-selected="true" tabindex="0">Outil</button>
+            <button type="button" role="tab" class="h-state" id="st-error" data-state="error" aria-selected="false" tabindex="-1">Erreur</button>
+            <button type="button" role="tab" class="h-state" id="st-done" data-state="done" aria-selected="false" tabindex="-1">Terminé</button>
           </div>
-          <p class="h-state__desc reveal" id="st-desc">Pendant un outil, il bat des ailes à un rythme soutenu.</p>
-          <a class="h-link h-link--light reveal" href="cli/avatarcli.py" download>Télécharger la démo de l'avatar (Python, sans dépendance) <span aria-hidden="true">↓</span></a>
+          <p class="h-state__desc reveal" id="st-desc">Pendant un outil, il bat des ailes.</p>
         </div>
-        <figure class="h-shot reveal" role="tabpanel" id="st-panel" aria-labelledby="st-bat">
-          <img id="st-img" src="assets/img/cli-bat.png" width="832" height="464" alt="Le phénix braille bat des ailes dans le terminal" loading="lazy">
+        <figure class="h-live reveal" role="tabpanel" id="st-panel" aria-labelledby="st-tool">
+          <div class="h-live__bar"><i></i><i></i><i></i><span class="mono">phanos</span></div>
+          <div class="h-live__body">
+            <pre class="h-live__bird mono" id="st-bird" aria-label="Le phénix braille, animé comme dans le terminal"></pre>
+            <div class="h-live__info mono"><b>Phanos</b> <span>v0.1.0</span><br>groq/openai/gpt-oss-120b <span class="t-ok">gratuit</span><br><span>Tapez</span> <b>/help</b> <span>pour l'aide</span></div>
+          </div>
         </figure>
       </div>
     </section>
@@ -234,7 +249,6 @@
         <h3>Développeurs</h3>
         <a href="#install">Installer</a>
         <a href="https://github.com/TheShellMaster/phanos" rel="noopener">Code source</a>
-        <a href="cli/avatarcli.py" download>Démo de l'avatar</a>
       </div>
       <div>
         <h3>Légal</h3>
@@ -248,6 +262,7 @@
     </div>
   </footer>
 
+  <script src="phenix-frames.js" defer></script>
   <script src="home.js" defer></script>
   <script src="consent.js" defer></script>
 </body>

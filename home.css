@@ -90,9 +90,7 @@ kbd { font-family: var(--mono); font-size: .85em; border: 1px solid var(--line-s
 .h-state[aria-selected="true"] { color: var(--ink); background: #ff8a4c; border-color: #ff8a4c; }
 .h-state:focus-visible, .h-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .h-state__desc { color: #d8ccba; min-height: 3.2em; margin: 0; max-width: 46ch; }
-.h-shot { margin: 0; border-radius: var(--radius-lg); overflow: hidden; background: #000; box-shadow: 0 40px 80px -30px rgba(0, 0, 0, .7); }
-.h-shot img { display: block; width: 100%; height: auto; transition: opacity .3s var(--ease); }
-.h-shot img.is-loading { opacity: .25; }
+
 
 /* Installer */
 .h-install { margin-bottom: 44px; }
@@ -119,7 +117,7 @@ kbd { font-family: var(--mono); font-size: .85em; border: 1px solid var(--line-s
 .h-final .h-cta { justify-content: center; }
 
 /* Apparition au défilement */
-.js .reveal { opacity: 0; transform: translateY(16px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
+.js .reveal { opacity: 0; transform: translateY(42px); filter: blur(6px); transition: opacity 1.6s var(--ease), transform 1.9s var(--ease), filter 1.6s var(--ease); }
 .js .reveal.is-in { opacity: 1; transform: none; }
 
 @media (max-width: 960px) {
@@ -137,5 +135,40 @@ kbd { font-family: var(--mono); font-size: .85em; border: 1px solid var(--line-s
 @media (prefers-reduced-motion: reduce) {
   .js .reveal, .js .h-term__line { opacity: 1; transform: none; transition: none; }
   .h-cursor { animation: none; }
-  .h-card, .h-link span, .h-shot img { transition: none; }
+  .h-card, .h-link span { transition: none; }
+}
+
+/* Révélations au ralenti, décalées entre éléments voisins */
+.js .reveal.is-in { filter: none; }
+.reveal:nth-child(2) { transition-delay: .12s; }
+.reveal:nth-child(3) { transition-delay: .24s; }
+.reveal:nth-child(4) { transition-delay: .36s; }
+.h-term { will-change: transform; }
+
+/* Scène d'envol */
+body.home { overflow-x: clip; }
+.h-stage { height: 320vh; position: relative; background: radial-gradient(120% 80% at 50% 110%, #5a1d06 0%, #1a0f09 45%, #0d0907 100%); color: #f7f3ec; }
+.h-stage__pin { position: sticky; top: 0; height: 100vh; overflow: hidden; display: grid; place-items: center; }
+.h-stage__embers { position: absolute; inset: 0; width: 100%; height: 100%; }
+.h-stage__bird { position: absolute; margin: 0; font-size: clamp(20px, 3.6vw, 54px); line-height: 1.02; letter-spacing: 0; color: #ffc247; text-shadow: 0 0 18px rgba(255, 140, 40, .55), 0 0 60px rgba(224, 96, 58, .35); will-change: transform; white-space: pre; font-family: "DejaVu Sans Mono", "Noto Sans Mono", "Segoe UI Symbol", "Apple Braille", monospace; }
+.h-stage__words { position: absolute; left: 0; right: 0; bottom: 14vh; text-align: center; pointer-events: none; }
+.h-stage__w { position: absolute; left: 0; right: 0; margin: 0; font-size: clamp(26px, 4.4vw, 58px); font-weight: 650; letter-spacing: -.02em; opacity: 0; will-change: transform, opacity; }
+
+/* Avatar animé */
+.h-live { margin: 0; background: #151412; border-radius: var(--radius-lg); box-shadow: 0 30px 80px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 194, 71, .12); overflow: hidden; }
+.h-live__bar { display: flex; align-items: center; gap: 7px; padding: 12px 16px; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+.h-live__bar i { width: 11px; height: 11px; border-radius: 50%; background: rgba(255, 255, 255, .12); }
+.h-live__bar span { margin-left: 10px; font-size: 12px; color: #8f8576; }
+.h-live__body { display: flex; align-items: center; gap: 26px; padding: clamp(28px, 4vw, 48px) clamp(20px, 3vw, 36px); flex-wrap: wrap; }
+.h-live__bird { margin: 0; font-size: clamp(22px, 2.6vw, 34px); line-height: 1.05; white-space: pre; color: #ffc247; text-shadow: 0 0 14px rgba(255, 150, 50, .45); font-family: "DejaVu Sans Mono", "Noto Sans Mono", "Segoe UI Symbol", "Apple Braille", monospace; }
+.h-live__info { font-size: 14px; line-height: 1.7; color: #f4ece1; }
+.h-live__info b { color: #ffc247; }
+.h-live__info span { color: #8e8474; }
+.h-live__info .t-ok { color: #7ec699; }
+
+@media (prefers-reduced-motion: reduce) {
+  .h-stage { height: auto; }
+  .h-stage__pin { position: relative; height: 70vh; }
+  .h-stage__w { position: static; opacity: 1 !important; transform: none !important; }
+  .js .reveal { filter: none; transition: none; }
 }
