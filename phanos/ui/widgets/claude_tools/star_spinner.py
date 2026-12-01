@@ -81,7 +81,7 @@ class ClaudeStarSpinner(Static):
         line.append(verb, style="bold #F0A92A")
         line.append(" (", style="#8E8474")
         line.append("esc", style="bold #CFC1AE")
-        line.append(f" to interrupt · {elapsed:.1f}s", style="#8E8474")
+        line.append(f" pour interrompre · {elapsed:.1f}s", style="#8E8474")
         if self.tokens_count > 0:
             line.append(f" · ↓ {self.tokens_count} tokens", style="#D9AE62")
         line.append(")", style="#8E8474")

@@ -240,12 +240,12 @@ class ClaudeToolWidget(Static):
             count = len(lines)
             text.append("\n")
             text.append(TREE_CONNECTOR, style="#6E6659")
-            text.append(f"Read {count} lines", style="#9E9484")
+            text.append(f"{count} lignes lues", style="#9E9484")
             if self.expanded and lines:
                 for line in lines[:40]:
                     text.append(f"\n{TREE_INDENT}{line}", style="#CFC1AE")
             elif count > 0:
-                text.append(" (ctrl+o to expand)", style="italic #5E584F")
+                text.append(" (ctrl+o pour déplier)", style="italic #5E584F")
 
         elif t in ("edit", "multiedit", "write", "apply_patch", "patch"):
             self._append_diff_result(text, t)
@@ -255,16 +255,16 @@ class ClaudeToolWidget(Static):
             text.append("\n")
             text.append(TREE_CONNECTOR, style="#6E6659")
             if not lines:
-                text.append("No matches found", style="#8E8474")
+                text.append("Aucun résultat", style="#8E8474")
             else:
-                text.append(f"Found {len(lines)} lines", style="#9E9484")
+                text.append(f"{len(lines)} lignes trouvées", style="#9E9484")
                 limit = len(lines) if self.expanded else min(len(lines), 4)
                 for ln in lines[:limit]:
                     text.append(f"\n{TREE_INDENT}{ln[:110]}", style="#CFC1AE")
                 if not self.expanded and len(lines) > limit:
                     rem = len(lines) - limit
                     text.append(
-                        f"\n{TREE_INDENT}… +{rem} lines (ctrl+o to expand)",
+                        f"\n{TREE_INDENT}… +{rem} lignes (ctrl+o pour déplier)",
                         style="italic #6E6659",
                     )
 
@@ -284,7 +284,7 @@ class ClaudeToolWidget(Static):
                 if not self.expanded and len(lines) > limit:
                     rem = len(lines) - limit
                     text.append(
-                        f"\n{TREE_INDENT}… +{rem} lines (ctrl+o to expand)",
+                        f"\n{TREE_INDENT}… +{rem} lignes (ctrl+o pour déplier)",
                         style="italic #6E6659",
                     )
 
@@ -320,13 +320,13 @@ class ClaudeToolWidget(Static):
         text.append(TREE_CONNECTOR, style="#6E6659")
         if tool_type == "write" and not old_str:
             total_lines = len(new_str.splitlines())
-            text.append(f"Wrote {total_lines} lines", style="#7EC699")
+            text.append(f"{total_lines} lignes écrites", style="#7EC699")
         else:
-            text.append("Updated file (", style="#9E9484")
+            text.append("Fichier modifié (", style="#9E9484")
             text.append(f"+{added}", style="bold #7EC699")
             text.append(", ", style="#9E9484")
             text.append(f"-{removed}", style="bold #E06C75")
-            text.append(" lines)", style="#9E9484")
+            text.append(" lignes)", style="#9E9484")
 
         body = [ln for ln in diff_lines if not ln.startswith("--- ") and not ln.startswith("+++ ")]
         if not body and new_str:
@@ -347,6 +347,6 @@ class ClaudeToolWidget(Static):
         if not self.expanded and len(body) > limit:
             rem = len(body) - limit
             text.append(
-                f"\n{TREE_INDENT}… +{rem} diff lines (ctrl+o to expand)",
+                f"\n{TREE_INDENT}… +{rem} lignes de diff (ctrl+o pour déplier)",
                 style="italic #6E6659",
             )

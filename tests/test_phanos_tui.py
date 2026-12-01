@@ -70,7 +70,7 @@ class TestPhanosTUI(unittest.IsolatedAsyncioTestCase):
             bash_rendered = str(tool_widgets[0].render())
             self.assertIn("⏺ Bash(pytest -q)", bash_rendered)
             self.assertIn("⎿", bash_rendered)
-            self.assertIn("ctrl+o to expand", bash_rendered)
+            self.assertIn("ctrl+o pour déplier", bash_rendered)
 
             edit_rendered = str(tool_widgets[1].render())
             self.assertIn("⏺ Update(phanos/cli.py)", edit_rendered)
