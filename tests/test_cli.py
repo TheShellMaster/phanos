@@ -73,3 +73,11 @@ def test_bash_header_hides_project_dir(monkeypatch):
 
     monkeypatch.setattr(w, "BASE_DIR", "/p/proj")
     assert w.format_tool_header("bash", {"command": "cd /p/proj && pytest /p/proj/tests"}) == ("Bash", "pytest tests")
+
+
+def test_read_header_hides_default_window():
+    from phanos.ui.widgets.claude_tools.tool_call_widget import format_tool_header as h
+
+    assert h("read", {"filePath": "a.py", "offset": 1, "limit": 200}) == ("Read", "a.py")
+    assert h("read", {"filePath": "a.py", "offset": 50, "limit": 20}) == ("Read", "a.py (lignes 50–69)")
+    assert h("read", {"filePath": "a.py", "offset": 50}) == ("Read", "a.py (dès la ligne 50)")

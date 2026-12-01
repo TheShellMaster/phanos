@@ -62,8 +62,13 @@ def format_tool_header(tool_name: str, tool_input: dict[str, Any] | None) -> tup
         offset = inp.get("offset")
         limit = inp.get("limit")
         suffix = ""
-        if offset or limit:
-            suffix = f" (offset={offset or 0}, limit={limit or 'all'})"
+        try:
+            start = max(int(offset or 1), 1)
+            count = int(limit) if limit else 0
+        except (TypeError, ValueError):
+            start, count = 1, 0
+        if start > 1:
+            suffix = f" (lignes {start}–{start + count - 1})" if count else f" (dès la ligne {start})"
         return ("Read", f"{fp}{suffix}")
 
     if t in ("edit", "multiedit", "apply_patch", "patch"):
