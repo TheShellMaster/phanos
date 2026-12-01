@@ -344,3 +344,22 @@ def test_webfetch_always_is_per_site():
     pol.remember("webfetch", "https://docs.python.org/3/library/os.html")
     assert pol.evaluate("webfetch", "https://docs.python.org/3/tutorial/") == "allow"
     assert pol.evaluate("webfetch", "http://localhost:8080/admin") == "ask"
+
+
+def test_write_refuses_to_clobber_external_change(isolated_dirs):
+    import os
+
+    import pytest
+
+    c = ctx(isolated_dirs)
+    f = isolated_dirs / "f.txt"
+    f.write_text("a\n")
+    run(T._read({"filePath": "f.txt"}, c))
+    f.write_text("a\najout utilisateur\n")
+    st = f.stat()
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    with pytest.raises(T.ToolError, match="modifié depuis votre dernière lecture"):
+        run(T._write({"filePath": "f.txt", "content": "écrasé\n"}, c))
+    run(T._read({"filePath": "f.txt"}, c))
+    run(T._write({"filePath": "f.txt", "content": "ok\n"}, c))
+    assert f.read_text() == "ok\n"

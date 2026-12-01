@@ -240,12 +240,18 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if not body and lines:
         body = f"(aucune ligne à partir de la ligne {offset} : le fichier compte {len(lines)} lignes)"
     ctx.read_files.add(str(path))
+    _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     return ToolResult(
         body or "(fichier vide)", title=_rel(ctx, path), metadata={"lines": len(window), "total": len(lines)}
     )
 
 
 # ---------------------------------------------------------------------------- write
+# Date de modification vue au dernier `read` / `write` : `write` refuse d'écraser un
+# fichier changé entre-temps (l'utilisateur a pu l'éditer pendant la session).
+_SEEN_MTIME: dict[str, int] = {}
+
+
 async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
     content = str(args.get("content") if args.get("content") is not None else "")
@@ -254,12 +260,19 @@ async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     existed = path.exists()
     if existed and str(path) not in ctx.read_files:
         raise ToolError(f"Lisez d'abord {path} avec `read` avant de l'écraser.")
+    seen = _SEEN_MTIME.get(str(path))
+    if existed and seen is not None and path.stat().st_mtime_ns != seen:
+        raise ToolError(
+            f"{path} a été modifié depuis votre dernière lecture (par l'utilisateur ou un autre outil). "
+            "Relisez-le avec `read` pour ne pas écraser ces changements."
+        )
     before, eol = _load_text(path) if existed else ("", "\n")
     diff = _unified_diff(_rel(ctx, path), before, content)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
     path.parent.mkdir(parents=True, exist_ok=True)
     _save_text(path, content, eol)
     ctx.read_files.add(str(path))
+    _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     verb = "Fichier remplacé" if existed else "Fichier créé"
     return ToolResult(
         f"{verb} : {path} ({len(content.splitlines())} lignes)",
@@ -390,6 +403,7 @@ async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     diff = _unified_diff(_rel(ctx, path), content, updated)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
     _save_text(path, updated, eol)
+    _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     return ToolResult(
         f"{path} modifié : {len(edits)} modification(s), {total} remplacement(s).",
         title=_rel(ctx, path),
@@ -420,6 +434,7 @@ async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     diff = _unified_diff(_rel(ctx, path), content, updated)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
     _save_text(path, updated, eol)
+    _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     note = "" if strategy == "exacte" else f" (correspondance tolérante : {strategy})"
     return ToolResult(
         f"{path} modifié : {n} remplacement(s){note}.",
