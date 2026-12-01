@@ -249,6 +249,8 @@ class PhanosApp(App[None]):
             yield Static("", id="status-footer")
 
     async def on_mount(self) -> None:
+        self._backend_ready = False
+        self._early_prompts: list[str] = []
         self.query_one("#prompt-input", Input).focus()
         self._update_footer("Découverte des providers et des modèles…")
         self._initialize_backend()
@@ -302,6 +304,10 @@ class PhanosApp(App[None]):
 
             self._sync_banner_and_footer()
             self._sse_task = asyncio.create_task(self._consume_sse_events())
+            self._backend_ready = True
+            for queued in self._early_prompts:
+                await self._send_to_engine(queued)
+            self._early_prompts.clear()
             self._update_task = asyncio.create_task(self._notify_update())
             if model_warning:
                 self._append_system_notice(model_warning)
@@ -313,6 +319,10 @@ class PhanosApp(App[None]):
                 )
         except Exception as exc:
             self._append_system_notice(f"⚠ Erreur d'initialisation du moteur : {exc}", is_error=True)
+            if self._early_prompts:
+                self._early_prompts.clear()
+                self._set_busy_state(False)
+                self._append_system_notice("✗ Demande non envoyée : le moteur n'a pas démarré.", is_error=True)
             self._update_footer(f"Erreur moteur: {exc}")
 
     def _sync_banner_and_footer(self) -> None:
@@ -437,6 +447,14 @@ class PhanosApp(App[None]):
         self._turns += 1
         self._redo_stack.clear()
 
+        if not self._backend_ready:
+            # Le moteur découvre encore les providers : la demande partira dès qu'il sera prêt.
+            self._early_prompts.append(prompt_text)
+            self._set_busy_state(True, status_label="Démarrage du moteur…")
+            return
+        await self._send_to_engine(prompt_text)
+
+    async def _send_to_engine(self, prompt_text: str) -> None:
         if not self.session_id:
             try:
                 created = await self.client.create_session()
