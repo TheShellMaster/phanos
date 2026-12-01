@@ -30,7 +30,7 @@
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence. `phanos doctor` la signale aussi (code de sortie 1).
 - Permissions : `"Deny"` / `"DENY"` sont reconnus ; une valeur inconnue vaut `ask`.
 - `webfetch` : « Toujours » n'autorise que le site concerné, plus tout le réseau.
-- Enchaînements `|` vers des filtres sûrs (`sort`, `head`, `grep`, `wc`…) autorisés quand chaque morceau l'est ; `sort -o` demande l'accord.
+- Enchaînements `&&` de commandes sûres autorisés ; enchaînements `|` vers des filtres sûrs (`sort`, `head`, `grep`, `wc`…) autorisés quand chaque morceau l'est ; `sort -o` demande l'accord.
 - Diagnostic système sans demande : `df`, `free`, `ps`, `uptime`, `lsblk`, `systemctl status`, `ip a`… (lecture seule) ; `grep` accepte un fichier unique ; `glob` comprend `./` et les chemins absolus ; listes envoyées en texte JSON acceptées.
 - Sécurité : « Toujours » sur une commande destructrice (`rm`, `sudo`, `git push`…) ou dont le 2e mot est une option (`rm -rf build`) n'autorise que cette commande exacte, plus un préfixe (`rm -rf*` autorisait `rm -rf /`).
 - Sécurité : `webfetch` suit les redirections lui-même et redemande l'autorisation quand elles changent d'hôte (un site autorisé ne peut plus renvoyer vers un autre domaine ou une adresse locale sans accord).

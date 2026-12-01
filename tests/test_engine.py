@@ -201,3 +201,13 @@ def test_safe_pipelines_allowed_risky_ones_asked():
         "ps aux | awk '{system(\"rm x\")}'",
     ):
         assert pol.evaluate("bash", cmd) != "allow", cmd
+
+
+def test_and_chains_of_safe_commands_allowed():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    assert pol.evaluate("bash", "free -h && df -h /") == "allow"
+    assert pol.evaluate("bash", "uptime && ps aux | sort -k4 -nr | head") == "allow"
+    for cmd in ("free -h && rm -rf x", "df && ", "df &&& rm x", "df & rm x", "ps && echo $HOME"):
+        assert pol.evaluate("bash", cmd) != "allow", cmd

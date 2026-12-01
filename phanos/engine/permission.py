@@ -42,6 +42,9 @@ SAFE_BASH = [
     "rg *",
     "grep *",
     "sort",
+    "head",
+    "tail",
+    "wc",
     "sort *",
     "uniq",
     "uniq *",
@@ -170,6 +173,10 @@ class PermissionPolicy:
         self.session_allow: dict[str, set[str]] = {}
 
     def evaluate(self, permission: str, pattern: str) -> Action:
+        if permission == "bash" and "&&" in pattern:
+            chain = [c.strip() for c in pattern.split("&&")]
+            if all(chain) and all(self.evaluate("bash", c) == "allow" for c in chain):
+                return "allow"
         if permission == "bash" and _is_safe_pipeline(pattern):
             parts = [p.strip() for p in pattern.split("|")]
             if all(self.evaluate("bash", p) == "allow" for p in parts):
