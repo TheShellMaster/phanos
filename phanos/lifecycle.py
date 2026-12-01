@@ -218,6 +218,9 @@ def doctor() -> int:
             try:
                 if not isinstance(_json.loads(cfg.read_text(encoding="utf-8")), dict):
                     raise ValueError("un objet JSON {…} est attendu")
+            except _json.JSONDecodeError as exc:
+                code = 1
+                print(f"{bad} {cfg} invalide, ignoré : JSON invalide ligne {exc.lineno}, colonne {exc.colno}")
             except (OSError, ValueError) as exc:
                 code = 1
                 print(f"{bad} {cfg} invalide, ignoré : {exc}")

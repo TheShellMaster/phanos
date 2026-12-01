@@ -129,3 +129,14 @@ def test_serve_rejects_missing_dir(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 2
+
+
+def test_doctor_flags_invalid_config(isolated_dirs, monkeypatch, capsys):
+    from phanos import lifecycle
+    from phanos.engine.config import config_dir
+
+    monkeypatch.setattr(lifecycle, "check_for_update", lambda force=False: "")
+    config_dir().mkdir(parents=True, exist_ok=True)
+    (config_dir() / "config.json").write_text("{oups")
+    assert lifecycle.doctor() == 1
+    assert "JSON invalide ligne 1, colonne 2" in capsys.readouterr().out
