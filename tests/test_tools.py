@@ -334,7 +334,8 @@ def test_numeric_args_are_validated(isolated_dirs):
         run(T._read({"filePath": "f.txt", "offset": "abc"}, c))
     with pytest.raises(T.ToolError, match="nombre entier"):
         run(T._bash({"command": "echo x", "timeout": "abc"}, c))
-    assert run(T._bash({"command": "echo x", "timeout": -5}, c)).output.strip() == "x"
+    # -5 est ramené au minimum (1 s) au lieu d'être refusé ; testé sans dépendre de la vitesse de la machine.
+    assert T._int_arg({"timeout": -5}, "timeout", 120_000, 1000, 600_000) == 1000
 
 
 def test_webfetch_always_is_per_site():
