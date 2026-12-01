@@ -125,3 +125,14 @@ def test_snapshot_dir_is_private(isolated_dirs):
     snap.take()
     for d in (snap.gitdir, snap.gitdir.parent, snap.gitdir.parent.parent):
         assert stat.S_IMODE(os.stat(d).st_mode) == 0o700, d
+
+
+def test_invalid_config_warns(isolated_dirs, capsys):
+    from phanos.engine import config as C
+
+    bad = isolated_dirs / "bad.json"
+    bad.write_text("{oups")
+    assert C._read_json(bad) == {}
+    assert "JSON invalide ligne 1" in capsys.readouterr().err
+    assert C._read_json(isolated_dirs / "absent.json") == {}
+    assert capsys.readouterr().err == ""

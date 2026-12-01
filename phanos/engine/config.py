@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -35,12 +36,32 @@ def data_dir() -> Path:
     )
 
 
+_WARNED: set[str] = set()
+
+
+def _warn(path: Path, why: str) -> None:
+    # Une config illisible ne doit pas être ignorée en silence : l'utilisateur
+    # croirait ses règles (permissions, modèle) appliquées.
+    if str(path) not in _WARNED:
+        _WARNED.add(str(path))
+        print(f"phanos : configuration ignorée ({path}) : {why}", file=sys.stderr)
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
         return {}
+    except OSError as exc:
+        _warn(path, str(exc))
+        return {}
+    except json.JSONDecodeError as exc:
+        _warn(path, f"JSON invalide ligne {exc.lineno}, colonne {exc.colno}")
+        return {}
+    if not isinstance(data, dict):
+        _warn(path, "un objet JSON {…} est attendu")
+        return {}
+    return data
 
 
 def _write_json(path: Path, data: dict[str, Any], private: bool = False) -> None:
