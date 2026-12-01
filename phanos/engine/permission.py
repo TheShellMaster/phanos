@@ -41,6 +41,14 @@ SAFE_BASH = [
     "git remote -v",
     "rg *",
     "grep *",
+    "sort",
+    "sort *",
+    "uniq",
+    "uniq *",
+    "cut *",
+    "tr *",
+    "column *",
+    "nl *",
     "find * -name *",
     "du -sh*",
     "uname*",
@@ -115,6 +123,7 @@ _RISKY_ARGS = re.compile(
     # rg --pre exécute un programme ; --output / tree -o écrivent un fichier.
     r"|(^|\s)(--pre|--pre-glob|--output|--ext-diff|--textconv)(=|\s|$)"
     r"|^tree\b.*\s-o(\s|$)"
+    r"|^sort\b.*\s-\w*o"
 )
 _OUTSIDE = re.compile(r"(^|\s)(~|/|\.\./)|(^|\s)\S*\.\.(/|\s|$)")
 
@@ -129,6 +138,21 @@ def _is_compound(command: str) -> bool:
         return True
     first = command.split(maxsplit=1)[0] if command.strip() else ""
     return first not in _PATH_HARMLESS and bool(_OUTSIDE.search(command))
+
+
+# Filtres de texte sans effet de bord, utilisables après un `|`.
+_PIPE_FILTERS = re.compile(r"^(sort|head|tail|wc|grep|uniq|cut|tr|column|nl)(\s|$)")
+
+
+def _is_safe_pipeline(command: str) -> bool:
+    """`ps aux | sort -k4 -nr | head` : seul `|` comme métacaractère, filtres inoffensifs ensuite."""
+    if "|" not in command or "||" in command or _SHELL_META.search(command.replace("|", "")):
+        return False
+    parts = [p.strip() for p in command.split("|")]
+    if not all(parts):
+        return False
+    # `sort -o fichier` écrit sur le disque.
+    return all(_PIPE_FILTERS.match(p) and not re.search(r"(^|\s)-o\S*", p) for p in parts[1:])
 
 
 class PermissionPolicy:
@@ -146,6 +170,13 @@ class PermissionPolicy:
         self.session_allow: dict[str, set[str]] = {}
 
     def evaluate(self, permission: str, pattern: str) -> Action:
+        if permission == "bash" and _is_safe_pipeline(pattern):
+            parts = [p.strip() for p in pattern.split("|")]
+            if all(self.evaluate("bash", p) == "allow" for p in parts):
+                return "allow"
+        return self._evaluate(permission, pattern)
+
+    def _evaluate(self, permission: str, pattern: str) -> Action:
         compound = permission == "bash" and _is_compound(pattern)
         if not compound and any(fnmatch.fnmatch(pattern, p) for p in self.session_allow.get(permission, set())):
             return "allow"

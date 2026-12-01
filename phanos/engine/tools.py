@@ -814,7 +814,10 @@ TOOLS: dict[str, Tool] = {
             "bash",
             "Exécute une commande shell dans le dossier du projet et renvoie sa sortie (stdout+stderr). "
             "Préférez les outils dédiés (read, grep, glob, edit) aux équivalents shell. "
-            "Utilisez des chemins absolus plutôt que `cd`. Délai par défaut 120 s, maximum 600 s.",
+            "Utilisez des chemins absolus plutôt que `cd`. Délai par défaut 120 s, maximum 600 s. "
+            "Pour s'informer sur le système, les commandes de lecture (df, free, ps, uptime, lsblk, "
+            "systemctl status…) suivies au besoin de `| sort | head | grep | wc` passent sans demander "
+            "l'accord ; awk, sed, xargs ou une redirection exigent l'accord de l'utilisateur.",
             _obj(
                 {
                     "command": {"type": "string", "description": "Commande à exécuter"},

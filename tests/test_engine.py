@@ -181,3 +181,23 @@ def test_read_only_system_diagnostics_allowed_without_asking():
         assert pol.evaluate("bash", cmd) == "allow", cmd
     for cmd in ("ip addr add 1.2.3.4 dev lo", "systemctl stop ssh", "dfx"):
         assert pol.evaluate("bash", cmd) != "allow", cmd
+
+
+def test_safe_pipelines_allowed_risky_ones_asked():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    assert pol.evaluate("bash", "ps aux | sort -k4 -nr | head -5") == "allow"
+    assert pol.evaluate("bash", "df -h | grep sda") == "allow"
+    for cmd in (
+        "ps aux | sort -o out.txt",
+        "sort -o out.txt a",
+        "sort -no out.txt a",
+        "ps aux | sh",
+        "ps aux | xargs rm",
+        "cat ~/.ssh/id_rsa | head",
+        "ps aux | head > f",
+        "ps aux || rm -rf x",
+        "ps aux | awk '{system(\"rm x\")}'",
+    ):
+        assert pol.evaluate("bash", cmd) != "allow", cmd
