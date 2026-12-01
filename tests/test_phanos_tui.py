@@ -90,7 +90,7 @@ class TestPhanosTUI(unittest.IsolatedAsyncioTestCase):
             spinner._tick()
             spin_txt = str(spinner.render())
             self.assertIn("Forging…", spin_txt)
-            self.assertIn("esc to interrupt", spin_txt)
+            self.assertIn("esc pour interrompre", spin_txt)
             self.assertIn("128 tokens", spin_txt)
             spinner.stop()
 
