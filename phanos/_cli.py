@@ -25,12 +25,20 @@ from phanos.ui.widgets.claude_tools.tool_call_widget import (
 from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS, render_frame
 
 
+def _clip(text: str, width: int = 100) -> str:
+    text = text.strip()
+    if len(text) <= width:
+        return text
+    cut = text[: width - 1].rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:") + "…"
+
+
 def summarize_tool_output(tool: str, status: str, state: dict) -> str:
     """Résumé d'une ligne du résultat d'un outil pour le mode non interactif."""
     raw = str(state.get("output") or state.get("error") or "").strip()
     lines = [ln for ln in raw.splitlines() if ln.strip()]
     if status == "error":
-        return (lines[0] if lines else "Erreur")[:100]
+        return _clip(lines[0]) if lines else "Erreur"
     t = tool.lower()
     if t == "read":
         return f"{len(lines)} lignes lues"
@@ -44,7 +52,7 @@ def summarize_tool_output(tool: str, status: str, state: dict) -> str:
         return f"{len(lines)} résultat" + ("s" if len(lines) > 1 else "")
     if not lines:
         return "Terminé"
-    return lines[-1].strip()[:100] if t == "bash" else lines[0][:100]
+    return _clip(lines[-1] if t == "bash" else lines[0])
 
 
 def build_parser() -> argparse.ArgumentParser:

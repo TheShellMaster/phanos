@@ -68,6 +68,8 @@ def test_summarize_tool_output():
     assert s("glob", "completed", {"output": "Aucun fichier trouvé."}) == "Aucun résultat"
     assert s("glob", "completed", {"output": "a.py"}) == "1 résultat"
     assert s("bash", "error", {"error": "boom\ndetail"}) == "boom"
+    long = s("edit", "error", {"error": "mot " * 40})
+    assert long.endswith("mot…") and len(long) <= 100
 
 
 def test_bash_header_hides_project_dir(monkeypatch):
