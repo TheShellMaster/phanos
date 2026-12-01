@@ -31,3 +31,12 @@ def test_version_tuple():
 
     assert _version_tuple("0.10.0") > _version_tuple("0.9.3")
     assert _version_tuple("v1.2.3rc1") == (1, 2, 3)
+
+
+def test_prompt_mode_accepts_continue_and_session():
+    import inspect
+
+    from phanos import _cli
+
+    params = inspect.signature(_cli._run_single_prompt_cli).parameters
+    assert "continue_last" in params and "session_id" in params

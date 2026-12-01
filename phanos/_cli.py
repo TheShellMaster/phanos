@@ -125,6 +125,8 @@ async def _run_single_prompt_cli(
     prompt: str,
     model_str: str | None,
     auto_approve: bool = False,
+    session_id: str | None = None,
+    continue_last: bool = False,
 ) -> int:
     console = Console()
     client = PhanosEngine(project_dir=project_dir)
@@ -149,8 +151,12 @@ async def _run_single_prompt_cli(
         from phanos.ui.widgets.claude_tools import tool_call_widget as _tcw
 
         _tcw.BASE_DIR = client.project_dir
-        session = await client.create_session()
-        sid = str(session["id"])
+        sid = session_id or ""
+        if not sid and continue_last:
+            existing = await client.list_sessions()
+            sid = str(existing[0].get("id") or "") if existing else ""
+        if not sid:
+            sid = str((await client.create_session())["id"])
 
         console.print(
             f"[bold #FFC247]🔥 Phanos[/] [dim]│[/] [#F4ECE1]{entry.full_id}[/] "
@@ -314,6 +320,8 @@ def main() -> None:
                     prompt=args.prompt,
                     model_str=args.model,
                     auto_approve=args.yes,
+                    session_id=args.session,
+                    continue_last=args.continue_last,
                 )
             )
         )
