@@ -79,7 +79,8 @@ def _as_table(rule: Any) -> dict[str, Action]:
     return {}
 
 
-_SHELL_META = re.compile(r"[;&|`<>\n]|\$\(")
+# `$` : `echo $CLE_API` révélerait un secret de l'environnement.
+_SHELL_META = re.compile(r"[;&|`<>\n$]")
 _RISKY_ARGS = re.compile(
     r"(^|\s)(-delete|-exec|-execdir|-ok|-okdir|-fprint\S*|-fls)(\s|$)"
     # rg --pre exécute un programme ; --output / tree -o écrivent un fichier.

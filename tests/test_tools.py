@@ -298,3 +298,12 @@ def test_safe_bash_rejects_writing_or_executing_flags():
         assert pol.evaluate("bash", cmd) == "ask", cmd
     for cmd in ["git branch", "git branch -a", "rg motif", "git diff HEAD", "tree src"]:
         assert pol.evaluate("bash", cmd) == "allow", cmd
+
+
+def test_safe_bash_does_not_expand_variables():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    assert pol.evaluate("bash", "echo $OPENROUTER_API_KEY") == "ask"
+    assert pol.evaluate("bash", "echo ${HOME}") == "ask"
+    assert pol.evaluate("bash", "echo bonjour") == "allow"

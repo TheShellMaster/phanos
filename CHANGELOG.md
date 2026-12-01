@@ -22,7 +22,7 @@
 - Outils `edit`, `multiedit`, `write` : les fichiers en fins de ligne Windows (CRLF) le restent au lieu d'être convertis en entier.
 - Outil `grep` : chemins relatifs au projet et message clair pour une expression régulière invalide.
 - Outils `glob`, `grep`, `list` : message clair si le dossier n'existe pas ou désigne un fichier.
-- Sécurité : `git branch -D`, `rg --pre`, `--output` et `tree -o` ne sont plus autorisés sans demander.
+- Sécurité : `git branch -D`, `rg --pre`, `--output` et `tree -o` ne sont plus autorisés sans demander. `echo $VARIABLE` non plus (fuite de clés).
 - Sécurité : lire, chercher ou lister hors du dossier du projet demande une autorisation (`external_directory`) ; `env` (qui affiche les clés d'API) n'est plus autorisé sans demande.
 - Sécurité : une commande autorisée d'office (`cat`, `ls`, `git status`…) ne couvre plus une commande chaînée (`;`, `&&`, `|`, `$(…)`), redirigée, destructrice (`find -delete`) ou visant un chemin hors du projet : elle est demandée. « Toujours » sur un dossier externe n'autorise plus tous les autres.
 - Sécurité : `.phanos/config.json` d'un projet ne peut plus s'accorder de permissions (`allow` ignoré) ni déclarer de `provider` (qui aurait pu détourner vos clés d'API) ; il peut toujours durcir les règles et choisir un modèle.
