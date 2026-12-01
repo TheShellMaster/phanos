@@ -231,3 +231,19 @@ def test_grep_relative_paths_and_regex_hint(isolated_dirs):
     if T.shutil.which("rg"):
         with pytest.raises(T.ToolError, match="Expression régulière invalide"):
             run(T._grep({"pattern": "f("}, c))
+
+
+def test_webfetch_binary_not_dumped(isolated_dirs, monkeypatch):
+    import httpx
+
+    def handler(request):
+        return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n\x00\x00", headers={"content-type": "image/png"})
+
+    real = httpx.AsyncClient
+
+    def client(**kw):
+        return real(transport=httpx.MockTransport(handler), **kw)
+
+    monkeypatch.setattr(T.httpx, "AsyncClient", client)
+    out = run(T._webfetch({"url": "https://example.com/a.png"}, ctx(isolated_dirs))).output
+    assert out.startswith("Contenu non textuel (image/png")

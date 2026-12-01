@@ -16,6 +16,7 @@
 - `phanos -p` : code de retour 1 si une action est refusée ; résumés d'outils lisibles.
 - Outil `glob` : `**/*.py` trouve aussi les fichiers à la racine (et `src/**/*.py` ceux de `src/`).
 - Outil `webfetch` : titre de page séparé, listes conservées, plus de « - » parasite venant de `<link>`.
+- Outil `webfetch` : une image ou un fichier binaire n'est plus déversé dans la conversation (résumé du type et de la taille).
 - Outil `read` : lecture au-delà de la fin signalée (au lieu de « fichier vide ») ; `write` sur un dossier : message explicite.
 - Outil `bash` : une commande qui lance un processus en arrière-plan (`… &`) rend la main tout de suite au lieu d'attendre sa fin.
 - Outils `edit`, `multiedit`, `write` : les fichiers en fins de ligne Windows (CRLF) le restent au lieu d'être convertis en entier.

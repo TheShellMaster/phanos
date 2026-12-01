@@ -599,6 +599,14 @@ async def _webfetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         resp = await http.get(url, headers={"User-Agent": "phanos-agent"})
     if resp.status_code >= 400:
         raise ToolError(f"HTTP {resp.status_code} pour {url}")
+    ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+    textual = ctype.startswith("text/") or any(t in ctype for t in ("json", "xml", "javascript", "yaml", "csv"))
+    if (ctype and not textual) or b"\x00" in resp.content[:4000]:
+        return ToolResult(
+            f"Contenu non textuel ({ctype or 'inconnu'}, {len(resp.content)} octets) : non affiché.",
+            title=url,
+            metadata={"status": resp.status_code, "content_type": ctype},
+        )
     body = resp.text
     if fmt != "html" and "html" in resp.headers.get("content-type", ""):
         body = _html_to_text(body)
