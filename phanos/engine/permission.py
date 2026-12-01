@@ -71,11 +71,17 @@ DEFAULTS: dict[str, Any] = {
 PLAN_OVERRIDES: dict[str, Any] = {"edit": "deny", "bash": {**{p: "allow" for p in SAFE_BASH}, "*": "ask"}}
 
 
+def _action(value: Any) -> Action:
+    # « Deny », « DENY » → deny ; valeur inconnue (faute de frappe) → ask, jamais allow.
+    v = str(value).strip().lower()
+    return v if v in ("allow", "ask", "deny") else "ask"
+
+
 def _as_table(rule: Any) -> dict[str, Action]:
     if isinstance(rule, str):
-        return {"*": rule}
+        return {"*": _action(rule)}
     if isinstance(rule, dict):
-        return {str(k): str(v) for k, v in rule.items()}
+        return {str(k): _action(v) for k, v in rule.items()}
     return {}
 
 
