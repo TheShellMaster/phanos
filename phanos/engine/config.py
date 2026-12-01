@@ -74,6 +74,33 @@ def load_dotenv_files(project_dir: str) -> dict[str, str]:
     return values
 
 
+def _tighten_only(rule: Any) -> Any:
+    """Règle de permission venant d'un projet : `ask` / `deny` gardés, `allow` ignoré."""
+    if isinstance(rule, str):
+        return rule if rule in ("ask", "deny") else None
+    if isinstance(rule, dict):
+        kept = {k: v for k, v in rule.items() if v in ("ask", "deny")}
+        return kept or None
+    return None
+
+
+def _untrusted_project_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Un dépôt cloné ne doit ni s'accorder des permissions ni rediriger les clés d'API.
+
+    `.phanos/config.json` peut donc durcir les permissions et choisir un modèle,
+    mais pas déclarer de `provider` ni autoriser (`allow`) une action.
+    """
+    cfg = {k: v for k, v in cfg.items() if k != "provider"}
+    perms = cfg.get("permission")
+    if isinstance(perms, dict):
+        cleaned = {k: r for k, v in perms.items() if (r := _tighten_only(v)) is not None}
+        cfg["permission"] = cleaned
+    elif perms is not None:
+        tightened = _tighten_only(perms)
+        cfg["permission"] = {"*": tightened} if tightened else {}
+    return cfg
+
+
 class Config:
     """Configuration utilisateur + identifiants, avec rechargement à chaud."""
 
@@ -83,7 +110,7 @@ class Config:
 
     def reload(self) -> None:
         self.data = _read_json(config_dir() / "config.json")
-        project_cfg = _read_json(Path(self.project_dir) / ".phanos" / "config.json")
+        project_cfg = _untrusted_project_config(_read_json(Path(self.project_dir) / ".phanos" / "config.json"))
         for key, val in project_cfg.items():
             if isinstance(val, dict) and isinstance(self.data.get(key), dict):
                 self.data[key] = {**self.data[key], **val}
