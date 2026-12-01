@@ -613,7 +613,10 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
                 if include and not _glob_match(p.name, include):
                     continue
                 try:
-                    for i, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                    raw = p.read_bytes()
+                    if b"\0" in raw[:8192]:
+                        continue  # binaire
+                    for i, ln in enumerate(_decode(raw)[0].splitlines(), 1):
                         if rx.search(ln):
                             res.append(f"{p}:{i}:{ln[:400]}")
                 except (UnicodeDecodeError, OSError):
