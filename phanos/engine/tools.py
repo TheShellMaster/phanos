@@ -183,7 +183,7 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         nonlocal pos, head, tail, dropped
         sink.seek(pos)
         data = sink.read(4_000_000)
-        if data:
+        while data:
             pos += len(data)
             text = decoder.decode(data)
             if len(head) < half:
@@ -193,7 +193,8 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
             if len(tail) > half:
                 dropped += len(tail) - half
                 tail = tail[-half:]
-            ctx.update({"output": _truncate(collected(), 8000)})
+            data = sink.read(4_000_000)
+        ctx.update({"output": _truncate(collected(), 8000)})
 
     async def pump() -> None:
         while proc.returncode is None:

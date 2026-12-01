@@ -385,6 +385,13 @@ def test_write_outside_project_asks_even_if_edit_allowed(isolated_dirs, tmp_path
 
 
 def test_bash_huge_output_is_bounded(isolated_dirs):
-    out = run(T._bash({"command": "head -c 3000000 /dev/zero | tr '\\\\0' a", "description": "x"}, ctx(isolated_dirs)))
+    out = run(T._bash({"command": "yes a | head -c 3000000", "description": "x"}, ctx(isolated_dirs)))
     text = out.output if hasattr(out, "output") else str(out)
     assert "caractères tronqués" in text and len(text) < 40_000
+
+
+def test_bash_end_of_huge_output_kept(isolated_dirs):
+    cmd = "yes a | head -c 20000000; echo; echo FIN-OK"
+    out = run(T._bash({"command": cmd, "description": "x"}, ctx(isolated_dirs)))
+    text = out.output if hasattr(out, "output") else str(out)
+    assert "FIN-OK" in text and "\x00" not in text
