@@ -18,6 +18,7 @@
 - Outil `webfetch` : titre de page séparé, listes conservées, plus de « - » parasite venant de `<link>`.
 - Outil `read` : lecture au-delà de la fin signalée (au lieu de « fichier vide ») ; `write` sur un dossier : message explicite.
 - Sécurité : lire, chercher ou lister hors du dossier du projet demande une autorisation (`external_directory`) ; `env` (qui affiche les clés d'API) n'est plus autorisé sans demande.
+- Sécurité : une commande autorisée d'office (`cat`, `ls`, `git status`…) ne couvre plus une commande chaînée (`;`, `&&`, `|`, `$(…)`), redirigée, destructrice (`find -delete`) ou visant un chemin hors du projet : elle est demandée. « Toujours » sur un dossier externe n'autorise plus tous les autres.
 - `phanos -p` lit l'invite sur l'entrée standard (`echo … | phanos -p`) ; `phanos doctor` sans codes couleur hors terminal.
 - `-s` avec une session inconnue ne crée plus une session à ce nom (erreur, code 1) ; dossier de projet inexistant refusé (code 2), y compris par `phanos serve`.
 - `phanos --models` redirigé (`| grep`, fichier) : une ligne par modèle, sans logo ni couleurs.

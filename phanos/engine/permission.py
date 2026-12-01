@@ -11,6 +11,7 @@ le motif aux autorisations de la session.
 from __future__ import annotations
 
 import fnmatch
+import re
 from typing import Any
 
 Action = str  # "allow" | "ask" | "deny"
@@ -73,6 +74,16 @@ def _as_table(rule: Any) -> dict[str, Action]:
     return {}
 
 
+_SHELL_META = re.compile(r"[;&|`<>\n]|\$\(")
+_RISKY_ARGS = re.compile(r"(^|\s)(-delete|-exec|-execdir|-ok|-okdir|-fprint\S*|-fls)(\s|$)")
+_OUTSIDE = re.compile(r"(^|\s)(~|/|\.\./)|(^|\s)\S*\.\.(/|\s|$)")
+
+
+def _is_compound(command: str) -> bool:
+    """Commande chaînée, redirigée, destructrice ou visant un chemin hors du projet."""
+    return bool(_SHELL_META.search(command) or _RISKY_ARGS.search(command) or _OUTSIDE.search(command))
+
+
 class PermissionPolicy:
     def __init__(self, user_rules: dict[str, Any], agent: str = "build") -> None:
         self.rules: dict[str, dict[str, Action]] = {k: _as_table(v) for k, v in DEFAULTS.items()}
@@ -88,22 +99,29 @@ class PermissionPolicy:
         self.session_allow: dict[str, set[str]] = {}
 
     def evaluate(self, permission: str, pattern: str) -> Action:
-        if any(fnmatch.fnmatch(pattern, p) for p in self.session_allow.get(permission, set())):
+        compound = permission == "bash" and _is_compound(pattern)
+        if not compound and any(fnmatch.fnmatch(pattern, p) for p in self.session_allow.get(permission, set())):
             return "allow"
         table = self.rules.get(permission) or self.rules.get("*") or {"*": "ask"}
-        best: tuple[int, Action] | None = None
+        best: tuple[int, str, Action] | None = None
         for pat, action in table.items():
             if fnmatch.fnmatch(pattern, pat):
                 score = len(pat.replace("*", ""))
                 if best is None or score > best[0]:
-                    best = (score, action)
-        return best[1] if best else "ask"
+                    best = (score, pat, action)
+        if best is None:
+            return "ask"
+        # Une règle « allow » sur un préfixe (`cat *`) ne couvre jamais une commande
+        # chaînée, redirigée ou sortant du projet : `cat a; rm -rf /` doit être demandé.
+        if compound and best[2] == "allow" and best[1] != "*":
+            return "ask"
+        return best[2]
 
     def remember(self, permission: str, pattern: str) -> None:
         # « always » sur une commande : on autorise le même programme + sous-commande.
         if permission == "bash":
             head = " ".join(pattern.split()[:2])
             pattern = f"{head}*"
-        else:
+        elif permission != "external_directory":
             pattern = "*"
         self.session_allow.setdefault(permission, set()).add(pattern)

