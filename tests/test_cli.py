@@ -157,3 +157,15 @@ def test_upgrade_uses_install_source_not_pypi_name(monkeypatch):
     monkeypatch.setattr(lifecycle, "_run", lambda cmd, **kw: calls.append(cmd) or R())
     lifecycle.upgrade()
     assert calls[0][-1] == "git+https://example.com/phanos.git"
+
+
+def test_update_check_survives_corrupt_cache(isolated_dirs, monkeypatch):
+    from phanos import lifecycle
+    from phanos.engine.config import data_dir
+
+    monkeypatch.delenv("PHANOS_NO_UPDATE_CHECK", raising=False)
+    data_dir().mkdir(parents=True, exist_ok=True)
+    (data_dir() / "update-check.json").write_text("[]")
+    inst = type("I", (), {"method": "clone", "source": None})()
+    monkeypatch.setattr(lifecycle, "detect_install", lambda: inst)
+    assert lifecycle.check_for_update() is None
