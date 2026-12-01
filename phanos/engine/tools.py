@@ -106,6 +106,10 @@ def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
 
 
+def _lines(n: int) -> str:
+    return f"{n} ligne" if n <= 1 else f"{n} lignes"
+
+
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
@@ -256,7 +260,7 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if end < len(lines):
         body += f"\n\n[Fichier tronqué : {len(lines)} lignes au total. Poursuivre avec offset={end + 1}]"
     if not body and lines:
-        body = f"(aucune ligne à partir de la ligne {offset} : le fichier compte {len(lines)} lignes)"
+        body = f"(aucune ligne à partir de la ligne {offset} : le fichier compte {_lines(len(lines))})"
     ctx.read_files.add(str(path))
     _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     return ToolResult(
@@ -294,7 +298,7 @@ async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     verb = "Fichier remplacé" if existed else "Fichier créé"
     return ToolResult(
-        f"{verb} : {path} ({len(content.splitlines())} lignes)",
+        f"{verb} : {path} ({_lines(len(content.splitlines()))})",
         title=_rel(ctx, path),
         metadata={"diff": diff, "created": not existed},
     )
