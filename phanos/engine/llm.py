@@ -253,7 +253,8 @@ class ProviderRegistry:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        if tools:
+        no_tools: set[tuple[str, str]] = self.__dict__.setdefault("_no_tools", set())
+        if tools and (provider_id, model_id) not in no_tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
         if temperature is not None:
@@ -271,6 +272,12 @@ class ProviderRegistry:
                     ) as resp:
                         if resp.status_code >= 400:
                             detail = (await resp.aread()).decode("utf-8", "ignore")[:600]
+                            if resp.status_code == 400 and "tools" in body and _tools_unsupported(detail):
+                                # Modèle sans appels d'outils : on le retient et on continue en simple chat.
+                                no_tools.add((provider_id, model_id))
+                                body.pop("tools")
+                                body.pop("tool_choice", None)
+                                continue
                             if resp.status_code == 400 and "stream_options" in body:
                                 body.pop("stream_options")
                                 continue
@@ -329,6 +336,11 @@ class ProviderRegistry:
 
 MAX_ATTEMPTS = 5
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+
+
+def _tools_unsupported(detail: str) -> bool:
+    d = detail.lower()
+    return "tool" in d and any(k in d for k in ("not supported", "does not support", "unsupported", "no endpoints"))
 
 
 def _retry_delay(headers: Any, attempt: int) -> float:

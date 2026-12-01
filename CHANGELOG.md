@@ -11,6 +11,9 @@
 - `/provider` : Entrée enregistre, erreur de connexion explicite.
 - Fenêtre de permission : touches o / t / n.
 - Libellés des outils et du spinner en français.
+- Modèles sans appels d'outils (ex. `groq/allam-2-7b`) : repli automatique en simple discussion au lieu d'une erreur 400.
+- `upgrade --help` et `doctor --help` affichent l'aide au lieu d'exécuter la commande.
+- `phanos -p` : code de retour 1 si une action est refusée ; résumés d'outils lisibles.
 
 ## 0.2.0 — 2026-12-01
 
