@@ -17,6 +17,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from phanos import __version__
 from phanos.engine.config import config_dir, data_dir
@@ -229,7 +230,7 @@ def doctor() -> int:
         + (", ".join(f"{n} ({c} modèles)" for n, c in usable) or "aucun")
     )
     # Ollama local est sondé par défaut : absent, ce n'est pas une anomalie à signaler.
-    silent = [n for n in silent if not (n == "Ollama (local)" and not _ollama_configured())]
+    silent = [n for n in silent if not (n == "Ollama (local)" and not _ollama_configured(reg))]
     if silent:
         print(f"{warn} configurés mais injoignables ou sans modèle : {', '.join(silent)}")
     if not usable:
@@ -255,5 +256,7 @@ def doctor() -> int:
     return code
 
 
-def _ollama_configured() -> bool:
-    return bool(os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_BASE_URL"))
+def _ollama_configured(reg: Any) -> bool:
+    """Ollama local compte comme configuré s'il a une clé ou une entrée `provider.ollama` dans la config."""
+    spec = reg.specs().get("ollama")
+    return bool(spec and reg.key_for(spec)) or "ollama" in reg.config.custom_providers()
