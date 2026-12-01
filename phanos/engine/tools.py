@@ -13,6 +13,7 @@ import codecs
 import difflib
 import fnmatch
 import html
+import json
 import os
 import re
 import shutil
@@ -104,6 +105,16 @@ class Tool:
 
 def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
+def _json_arg(value: Any) -> Any:
+    """Certains modèles envoient une liste sous forme de texte JSON : on la décode."""
+    if isinstance(value, str) and value.strip()[:1] in ("[", "{"):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
 
 
 def _bool(value: Any) -> bool:
@@ -431,7 +442,7 @@ def _save_text(path: Path, text: str, eol: str = "\n") -> None:
 async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
     await ctx.guard_external(path)
-    edits = args.get("edits") or []
+    edits = _json_arg(args.get("edits")) or []
     if not isinstance(edits, list) or not edits:
         raise ToolError("`edits` doit être une liste non vide de {oldString, newString, replaceAll?}.")
     if not path.is_file():
@@ -650,7 +661,7 @@ async def _list(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     root = ctx.resolve(str(args.get("path") or "."))
     await ctx.guard_external(root)
     _require_dir(root)
-    raw_ignore = args.get("ignore") or []
+    raw_ignore = _json_arg(args.get("ignore")) or []
     # Un modèle peut envoyer un seul motif en texte : ne pas l'itérer caractère par caractère.
     extra_ignore = [raw_ignore] if isinstance(raw_ignore, str) else [str(x) for x in raw_ignore]
     lines: list[str] = [f"{root}/"]
@@ -684,7 +695,7 @@ async def _list(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
 # ---------------------------------------------------------------------------- todo
 async def _todowrite(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-    todos = args.get("todos")
+    todos = _json_arg(args.get("todos"))
     if not isinstance(todos, list):
         raise ToolError("`todos` doit être une liste.")
     clean = []

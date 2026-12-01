@@ -501,3 +501,16 @@ def test_list_ignore_as_single_string(isolated_dirs):
     (isolated_dirs / "b").write_text("")
     out = run(T._list({"ignore": "build"}, ctx(isolated_dirs))).output
     assert "build" not in out and "a.txt" in out and "- b" in out
+
+
+def test_list_args_sent_as_json_text(isolated_dirs):
+    import json
+
+    c = ctx(isolated_dirs)
+    out = run(T._todowrite({"todos": json.dumps([{"content": "a", "status": "pending"}])}, c)).output
+    assert "a" in out
+    f = isolated_dirs / "x.txt"
+    f.write_text("un\n")
+    run(T._read({"filePath": "x.txt"}, c))
+    run(T._multiedit({"filePath": "x.txt", "edits": json.dumps([{"oldString": "un", "newString": "deux"}])}, c))
+    assert f.read_text() == "deux\n"
