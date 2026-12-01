@@ -7,18 +7,6 @@ de votre choix (Groq, OpenRouter, OpenAI, Ollama, ou toute API compatible OpenAI
 Le moteur agentique est écrit en Python et n'a aucune dépendance à un serveur externe : une seule
 commande, `phanos`, et un phénix animé pour vous tenir compagnie.
 
-## Commandes personnalisées
-
-Un fichier `.phanos/commands/test.md` (ou `.claude/commands/`, `.opencode/command/`, `~/.config/phanos/commands/`)
-devient la commande `/test`. `$ARGUMENTS` reçoit le texte tapé après la commande :
-
-```markdown
----
-description: Lancer les tests et corriger
----
-Lance les tests de $ARGUMENTS et corrige les échecs.
-```
-
 ## Installation
 
 Prérequis : Linux ou macOS, Python 3.11 ou plus (installé automatiquement par `uv` si besoin), `git`
@@ -101,6 +89,36 @@ bifurquer dans une nouvelle session, exporter.
 Avant chaque demande, Phanos prend un instantané du projet dans un dépôt git séparé
 (`~/.local/share/phanos/snapshots/`) qui ne touche jamais à votre propre dépôt. `/undo` retire le
 dernier tour **et** restaure les fichiers créés, modifiés ou supprimés ; `/redo` le rétablit.
+
+## Commandes personnalisées
+
+Un fichier `.phanos/commands/test.md` (ou `.claude/commands/`, `.opencode/command/`, `~/.config/phanos/commands/`)
+devient la commande `/test`. `$ARGUMENTS` reçoit le texte tapé après la commande :
+
+```markdown
+---
+description: Lancer les tests et corriger
+---
+Lance les tests de $ARGUMENTS et corrige les échecs.
+```
+
+## Serveurs MCP
+
+Déclarez-les dans `~/.config/phanos/config.json`, au format Claude Code (`mcpServers`) ou opencode (`mcp`) :
+
+```json
+{
+  "mcpServers": {
+    "fichiers": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]},
+    "distant": {"type": "http", "url": "https://exemple.com/mcp", "headers": {"Authorization": "Bearer ${MON_TOKEN}"}}
+  }
+}
+```
+
+Leurs outils apparaissent sous le nom `<serveur>_<outil>` et demandent l'accord avant chaque usage
+(`"permission": {"mcp": "allow"}` pour ne plus demander). Un `.mcp.json` à la racine du projet est lu aussi,
+mais ses serveurs ne démarrent qu'après `/mcp approve <nom>` : lancer un serveur, c'est exécuter son code.
+`/mcp` affiche l'état de chaque serveur et ses outils, `/mcp restart` les relance.
 
 ## Outils de l'agent
 

@@ -26,8 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from phanos import __version__
-from phanos.engine.config import Config, data_dir
+from phanos.engine.config import Config, _read_json, config_dir, data_dir
 from phanos.engine.llm import LLMError, ProviderRegistry, usage_cost
+from phanos.engine.mcp import McpError, McpManager
 from phanos.engine.permission import PermissionPolicy
 from phanos.engine.prompt import (
     AGENTS,
@@ -37,7 +38,10 @@ from phanos.engine.prompt import (
     build_system_prompt,
 )
 from phanos.engine.snapshot import Snapshots, prune_orphans
-from phanos.engine.tools import TOOLS, PermissionDenied, ToolContext, ToolError
+from phanos.engine.tools import TOOLS, PermissionDenied, ToolContext, ToolError, ToolResult
+
+# Agents qui reçoivent les outils MCP (pas « plan », en lecture seule).
+MCP_AGENTS = ("build", "general")
 
 DOOM_LOOP_THRESHOLD = 3
 COMPACT_RATIO = 0.75
@@ -160,6 +164,8 @@ class PhanosEngine:
         self.project_dir = str(Path(project_dir or Path.cwd()).resolve())
         self.config = Config(self.project_dir)
         self.registry = ProviderRegistry(self.config)
+        # Seule la configuration utilisateur peut lancer des serveurs MCP ; ceux du projet attendent /mcp approve.
+        self.mcp = McpManager(_read_json(config_dir() / "config.json"), str(self.project_dir))
         self.store = SessionStore()
         self.snap = Snapshots(self.project_dir)
         with contextlib.suppress(OSError):
@@ -196,6 +202,7 @@ class PhanosEngine:
             task.cancel()
         for s in self.sessions.values():
             self.store.save(s)
+        await self.mcp.close()
 
     # ------------------------------------------------------------------ providers
     async def get_config_providers(self) -> dict[str, Any]:
@@ -252,7 +259,8 @@ class PhanosEngine:
         return True
 
     async def get_mcp_status(self) -> dict[str, Any]:
-        return {}
+        await self.mcp.ensure_started()
+        return self.mcp.status()
 
     def last_model(self) -> str:
         try:
@@ -561,6 +569,12 @@ class PhanosEngine:
         """Boucle agent. Renvoie le dernier texte de l'assistant (utile aux sous-agents)."""
         sid = session.id
         tools = [TOOLS[n].schema() for n in agent.tools if n in TOOLS]
+        if agent.name in MCP_AGENTS:
+            await self.mcp.ensure_started()
+            tools += [
+                {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}}
+                for t in self.mcp.tools()
+            ]
         recent_calls: list[str] = []
         last_text = ""
         model_info = self.registry.find(provider_id, model_id)
@@ -842,13 +856,25 @@ class PhanosEngine:
         try:
             if bad_json:
                 raise ToolError("Arguments JSON invalides : renvoyez un objet JSON valide.")
-            if name not in agent.tools or name not in TOOLS:
+            remote = self.mcp.find(name) if agent.name in MCP_AGENTS and name not in TOOLS else None
+            if remote is None and (name not in agent.tools or name not in TOOLS):
                 raise ToolError(f"Outil inconnu ou indisponible pour l'agent {agent.name} : {name}")
             signature = name + json.dumps(args, sort_keys=True)
             recent_calls.append(signature)
             if recent_calls[-DOOM_LOOP_THRESHOLD:] == [signature] * DOOM_LOOP_THRESHOLD:
                 await ask("doom_loop", [name], {"tool": name, "input": args})
-            result = await TOOLS[name].run(args, ctx)
+            if remote is not None:
+                server, mtool = remote
+                await ask("mcp", [name], {"tool": name, "server": server.spec.name, "input": args})
+                try:
+                    text, is_error = await server.call(mtool, args)
+                except McpError as exc:
+                    raise ToolError(f"MCP {server.spec.name} : {exc}") from exc
+                if is_error:
+                    raise ToolError(text)
+                result = ToolResult(output=text[:30_000], title=f"{server.spec.name} · {mtool.remote_name}")
+            else:
+                result = await TOOLS[name].run(args, ctx)
             state.update(
                 status="completed",
                 output=result.output,

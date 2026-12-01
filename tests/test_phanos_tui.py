@@ -201,3 +201,4 @@ class TestCustomCommandsAndTools(unittest.IsolatedAsyncioTestCase):
             report = await app._doctor_report()
             self.assertIn("Diagnostic Phanos", report)
             self.assertIn("Commandes perso", report)
+            self.assertIn("Aucun serveur MCP", await app._mcp_command(""))

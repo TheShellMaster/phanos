@@ -100,7 +100,7 @@ SLASH_HELP = {
     "/context": "Remplissage du contexte",
     "/permissions": "Règles d'autorisation actives",
     "/config": "Fichiers de configuration",
-    "/mcp": "Serveurs MCP",
+    "/mcp": "Serveurs MCP : état, approve <nom>, restart",
     "/exit": "Quitter",
     "/quit": "Quitter",
 }
@@ -673,7 +673,10 @@ class PhanosApp(App[None]):
             await self.action_new_session()
             return
 
-        if cmd in ("/status", "/mcp"):
+        if cmd == "/mcp":
+            self._append_system_notice(await self._mcp_command(arg))
+            return
+        if cmd == "/status":
             mcp_info = await self.client.get_mcp_status()
             mcp_names = ", ".join(mcp_info.keys()) if mcp_info else "aucun"
             provs = ", ".join(sorted(self.catalog.providers.keys()))
@@ -784,7 +787,8 @@ class PhanosApp(App[None]):
                 "  • /init         : Générer un AGENTS.md pour ce projet\n"
                 "  • /details      : Déplier les sorties d'outils · [ctrl+o]\n"
                 "  • Clic sur un message : copier, modifier, revenir à ce point, bifurquer\n"
-                "  • /status, /mcp : Afficher l'état du moteur, des providers et des MCP\n"
+                "  • /status       : État du moteur et des providers\n"
+                "  • /mcp [approve <nom> | restart] : Serveurs MCP et leurs outils\n"
                 "  • /review       : Relire les modifications non commitées\n"
                 "  • /memory [txt] : Ouvrir AGENTS.md ou y ajouter une consigne\n"
                 "  • /doctor       : Diagnostiquer l'installation\n"
@@ -828,6 +832,34 @@ class PhanosApp(App[None]):
     def on_resize(self, event: Any) -> None:
         sb = self.query_one("#sidebar", Sidebar)
         sb.set_class(event.size.width < 110 or not getattr(self, "_sidebar_pref", True), "-hidden")
+
+    async def _mcp_command(self, arg: str) -> str:
+        mgr = self.client.mcp
+        sub, _, name = arg.partition(" ")
+        if sub == "approve" and name.strip():
+            return await mgr.approve(name.strip())
+        if sub == "restart":
+            await mgr.restart()
+        else:
+            await mgr.ensure_started()
+        if not mgr.servers:
+            return (
+                "Aucun serveur MCP configuré.\n"
+                "  Ajoutez-en dans ~/.config/phanos/config.json :\n"
+                '  "mcpServers": {"fichiers": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]}}\n'
+                '  ou distant : {"type": "http", "url": "https://…/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}}\n'
+                "  Un .mcp.json dans le projet est aussi lu (après /mcp approve <nom>)."
+            )
+        lines = ["Serveurs MCP"]
+        for sname, server in mgr.servers.items():
+            ok = server.status == "connecté"
+            lines.append(f"  {'✓' if ok else '✗'} {sname:<16} {server.status} ({server.spec.source})")
+            if ok:
+                names = ", ".join(t.remote_name for t in server.tools[:12])
+                more = f" +{len(server.tools) - 12}" if len(server.tools) > 12 else ""
+                lines.append(f"      {names}{more}")
+        lines.append("  /mcp restart relance tout · /mcp approve <nom> active un serveur du projet")
+        return "\n".join(lines)
 
     def _memory(self, arg: str) -> None:
         """/memory : ouvre AGENTS.md du projet ; /memory <texte> y ajoute une consigne."""

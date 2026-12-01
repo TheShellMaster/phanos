@@ -3,6 +3,9 @@
 ## Non publié
 
 ### Ajouté
+- Serveurs MCP réels : stdio et HTTP « streamable » (réponses JSON ou SSE, session), formats `mcpServers`
+  (Claude Code) et `mcp` (opencode), `.mcp.json` de projet soumis à `/mcp approve`, accord demandé avant chaque
+  outil (`permission.mcp`), `/mcp`, `/mcp restart`. Auparavant `/mcp` n'affichait qu'une liste vide.
 - Menu des commandes à la frappe de `/` : descriptions, ↑↓, Tab complète, Entrée exécute la commande surlignée, Échap ferme.
 - Commandes personnalisées : fichiers Markdown de `.phanos/commands/`, `.claude/commands/`, `.opencode/command/`
   ou `~/.config/phanos/commands/` (`description:` en en-tête, `$ARGUMENTS`, `$1`…, sous-dossiers en `/dossier:nom`).
