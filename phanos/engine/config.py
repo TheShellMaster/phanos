@@ -73,7 +73,6 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 _TYPED_KEYS = (
     ("model", str, "texte"),
-    ("small_model", str, "texte"),
     ("permission", dict, "objet {…}"),
     ("provider", dict, "objet {…}"),
 )

@@ -185,8 +185,9 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
     def drain() -> None:
         nonlocal pos, head, tail, dropped
-        sink.seek(pos)
-        data = sink.read(4_000_000)
+        # pread ne déplace pas la position du fichier, partagée avec la commande :
+        # un seek ici ferait écrire la commande au mauvais endroit (sortie perdue).
+        data = os.pread(sink.fileno(), 4_000_000, pos)
         while data:
             pos += len(data)
             text = decoder.decode(data)
@@ -197,7 +198,7 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
             if len(tail) > half:
                 dropped += len(tail) - half
                 tail = tail[-half:]
-            data = sink.read(4_000_000)
+            data = os.pread(sink.fileno(), 4_000_000, pos)
         ctx.update({"output": _truncate(collected(), 8000)})
 
     async def pump() -> None:
