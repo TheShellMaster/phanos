@@ -151,10 +151,11 @@ def test_corrupt_session_files_are_skipped(isolated_dirs):
 
 
 def test_corrupt_state_file_falls_back_to_config(isolated_dirs):
-    from phanos.engine.config import data_dir
+    from phanos.engine.config import config_dir, data_dir
     from phanos.engine.engine import PhanosEngine
 
     data_dir().mkdir(parents=True, exist_ok=True)
+    config_dir().mkdir(parents=True, exist_ok=True)
     (data_dir() / "state.json").write_text("[]")
-    eng = PhanosEngine(str(isolated_dirs))
-    assert isinstance(eng.last_model(), str)
+    (config_dir() / "config.json").write_text('{"model": "groq/x"}')
+    assert PhanosEngine(str(isolated_dirs)).last_model() == "groq/x"
