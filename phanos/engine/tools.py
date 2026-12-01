@@ -488,6 +488,7 @@ def _glob_match(path: str, pattern: str) -> bool:
     rx = _GLOB_CACHE.get(pattern)
     if rx is None:
         out, i = "", 0
+        brace_open: list[bool] = []
         while i < len(pattern):
             c = pattern[i]
             if pattern.startswith("**", i):
@@ -497,6 +498,14 @@ def _glob_match(path: str, pattern: str) -> bool:
                 out += "[^/]*"
             elif c == "?":
                 out += "[^/]"
+            elif c == "{" and "}" in pattern[i:]:
+                out += "(?:"
+                brace_open.append(True)
+            elif c == "," and brace_open:
+                out += "|"
+            elif c == "}" and brace_open:
+                out += ")"
+                brace_open.pop()
             elif c == "[":
                 j = pattern.find("]", i + 1)
                 if j == -1:
@@ -585,7 +594,7 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         def run() -> list[str]:
             res = []
             for p in _walk(root):
-                if include and not fnmatch.fnmatch(p.name, include):
+                if include and not _glob_match(p.name, include):
                     continue
                 try:
                     for i, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):

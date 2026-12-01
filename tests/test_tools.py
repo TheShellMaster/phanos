@@ -405,3 +405,10 @@ def test_glob_star_does_not_cross_directories(isolated_dirs):
     assert run(T._glob({"pattern": "src/*.py"}, c)).output.split() == ["src/a.py"]
     assert set(run(T._glob({"pattern": "src/**/*.py"}, c)).output.split()) == {"src/a.py", "src/sub/b.py"}
     assert len(run(T._glob({"pattern": "*.py"}, c)).output.split()) == 3
+
+
+def test_glob_braces(isolated_dirs):
+    for f in ("a.ts", "b.tsx", "c.js"):
+        (isolated_dirs / f).write_text("x")
+    out = run(T._glob({"pattern": "*.{ts,tsx}"}, ctx(isolated_dirs))).output.split()
+    assert sorted(out) == ["a.ts", "b.tsx"]
