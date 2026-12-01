@@ -440,3 +440,28 @@ def test_list_does_not_follow_symlinks(isolated_dirs):
     os.symlink("/", proj / "lien")
     out = run(T._list({"path": str(proj)}, ctx(proj))).output
     assert "lien -> /" in out and "etc/" not in out
+
+
+def test_webfetch_redirect_to_other_host_asks_again(isolated_dirs, monkeypatch):
+    import httpx
+
+    def handler(request):
+        if request.url.host == "a.example":
+            if request.url.path == "/start":
+                return httpx.Response(302, headers={"location": "/same"})
+            if request.url.path == "/same":
+                return httpx.Response(302, headers={"location": "https://b.example/fin"})
+        return httpx.Response(200, text="arrivé", headers={"content-type": "text/plain"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(T.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    asked = []
+    c = ctx(isolated_dirs)
+
+    async def ask(perm, patterns, meta):
+        asked.append(patterns[0])
+
+    c.ask = ask
+    out = run(T._webfetch({"url": "https://a.example/start"}, c)).output
+    assert out == "arrivé"
+    assert asked == ["https://a.example/start", "https://b.example/fin"]

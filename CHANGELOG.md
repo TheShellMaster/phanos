@@ -30,6 +30,7 @@
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence. `phanos doctor` la signale aussi (code de sortie 1).
 - Permissions : `"Deny"` / `"DENY"` sont reconnus ; une valeur inconnue vaut `ask`.
 - `webfetch` : « Toujours » n'autorise que le site concerné, plus tout le réseau.
+- Sécurité : `webfetch` suit les redirections lui-même et redemande l'autorisation quand elles changent d'hôte (un site autorisé ne peut plus renvoyer vers un autre domaine ou une adresse locale sans accord).
 - `bash` : une partie de la sortie pouvait être perdue ou écrasée sur les commandes bavardes (lecture qui déplaçait la position d'écriture de la commande) ; corrigé avec une lecture positionnelle.
 - Configuration : une clé de mauvais type (`"model": 123`…) est signalée sur stderr au lieu d'être ignorée en silence.
 - Sécurité : `list` affiche les liens symboliques sans les suivre (un lien vers `/` exposait l'arborescence système sans demander `external_directory`).

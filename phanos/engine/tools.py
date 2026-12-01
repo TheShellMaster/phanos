@@ -723,18 +723,33 @@ async def _webfetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     fmt = str(args.get("format") or "text")
     await ctx.ask("webfetch", [url], {"url": url})
     limit = 5 * 1024 * 1024
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http:
-        async with http.stream("GET", url, headers={"User-Agent": "phanos-agent"}) as stream:
-            buf = bytearray()
-            async for part in stream.aiter_bytes():
-                buf += part
-                if len(buf) > limit:
-                    break
-            # Octets déjà décompressés : on retire content-encoding pour ne pas décoder deux fois.
-            headers = {
-                k: v for k, v in stream.headers.items() if k.lower() not in ("content-encoding", "content-length")
-            }
-            resp = httpx.Response(stream.status_code, headers=headers, content=bytes(buf[:limit]))
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as http:
+        # Redirections suivies à la main : un nouvel hôte redemande l'autorisation
+        # (sinon un site autorisé pourrait renvoyer vers localhost ou un autre domaine).
+        for _hop in range(6):
+            async with http.stream("GET", url, headers={"User-Agent": "phanos-agent"}) as stream:
+                location = stream.headers.get("location")
+                if stream.is_redirect and location:
+                    nxt = str(stream.url.join(location))
+                    if not nxt.startswith(("http://", "https://")):
+                        raise ToolError(f"Redirection refusée vers {nxt}")
+                    if httpx.URL(nxt).host != stream.url.host:
+                        await ctx.ask("webfetch", [nxt], {"url": nxt, "redirectFrom": url})
+                    url = nxt
+                    continue
+                buf = bytearray()
+                async for part in stream.aiter_bytes():
+                    buf += part
+                    if len(buf) > limit:
+                        break
+                # Octets déjà décompressés : on retire content-encoding pour ne pas décoder deux fois.
+                headers = {
+                    k: v for k, v in stream.headers.items() if k.lower() not in ("content-encoding", "content-length")
+                }
+                resp = httpx.Response(stream.status_code, headers=headers, content=bytes(buf[:limit]))
+                break
+        else:
+            raise ToolError("Trop de redirections.")
     if resp.status_code >= 400:
         raise ToolError(f"HTTP {resp.status_code} pour {url}")
     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
