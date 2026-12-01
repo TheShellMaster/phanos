@@ -15,7 +15,9 @@ Chaque changement d'état est publié sur un bus d'événements (`stream_events`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import re
 import time
 import uuid
@@ -109,8 +111,14 @@ class SessionStore:
     def save(self, s: Session) -> None:
         s.updated = time.time()
         self.root.mkdir(parents=True, exist_ok=True)
+        # Les sessions contiennent conversations et extraits de fichiers : privées.
+        for d in (self.root.parent, self.root):
+            with contextlib.suppress(OSError):
+                os.chmod(d, 0o700)
         tmp = self.root / f"{s.id}.json.tmp"
-        tmp.write_text(json.dumps(s.to_json(), ensure_ascii=False), encoding="utf-8")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(s.to_json(), ensure_ascii=False))
         tmp.replace(self.root / f"{s.id}.json")
 
     def load(self, sid: str) -> Session | None:

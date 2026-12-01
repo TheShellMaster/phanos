@@ -22,6 +22,7 @@
 - Sécurité : lire, chercher ou lister hors du dossier du projet demande une autorisation (`external_directory`) ; `env` (qui affiche les clés d'API) n'est plus autorisé sans demande.
 - Sécurité : une commande autorisée d'office (`cat`, `ls`, `git status`…) ne couvre plus une commande chaînée (`;`, `&&`, `|`, `$(…)`), redirigée, destructrice (`find -delete`) ou visant un chemin hors du projet : elle est demandée. « Toujours » sur un dossier externe n'autorise plus tous les autres.
 - Sécurité : `.phanos/config.json` d'un projet ne peut plus s'accorder de permissions (`allow` ignoré) ni déclarer de `provider` (qui aurait pu détourner vos clés d'API) ; il peut toujours durcir les règles et choisir un modèle.
+- Sécurité : sessions enregistrées en privé (dossier 700, fichiers 600) au lieu d'être lisibles par les autres comptes de la machine.
 - `phanos -p` lit l'invite sur l'entrée standard (`echo … | phanos -p`) ; `phanos doctor` sans codes couleur hors terminal.
 - `-s` avec une session inconnue ne crée plus une session à ce nom (erreur, code 1) ; dossier de projet inexistant refusé (code 2), y compris par `phanos serve`.
 - `phanos --models` redirigé (`| grep`, fichier) : une ligne par modèle, sans logo ni couleurs.

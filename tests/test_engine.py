@@ -93,3 +93,17 @@ def test_attached_file_counts_as_read_and_clean_title(isolated_dirs):
         assert eng.session_info(s["id"])["title"] == "corrige @c.py"
 
     asyncio.run(main())
+
+
+def test_session_files_are_private(isolated_dirs):
+    import os
+    import stat
+
+    from phanos.engine.engine import PhanosEngine, Session
+
+    eng = PhanosEngine(project_dir=str(isolated_dirs))
+    s = Session("ses_prive", str(isolated_dirs))
+    eng.store.save(s)
+    f = eng.store.root / "ses_prive.json"
+    assert stat.S_IMODE(os.stat(f).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(eng.store.root).st_mode) == 0o700
