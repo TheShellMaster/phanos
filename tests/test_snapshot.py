@@ -45,3 +45,19 @@ def test_huge_folder_disables(isolated_dirs, monkeypatch):
         (isolated_dirs / f"f{i}").write_text("x")
     snap = Snapshots(str(isolated_dirs))
     assert snap.take() is None and not snap.enabled
+
+
+def test_snapshot_timeout_disables_snapshots(isolated_dirs, monkeypatch):
+    import subprocess
+
+    from phanos.engine import snapshot as S
+
+    snap = S.Snapshots(str(isolated_dirs))
+
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("git", 60)
+
+    monkeypatch.setattr(S.subprocess, "run", boom)
+    assert snap.take() is None
+    assert not snap.enabled and "délai" in snap.disabled_reason
+    assert not S.Snapshots("/").enabled

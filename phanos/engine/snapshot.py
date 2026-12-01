@@ -24,8 +24,8 @@ class Snapshots:
         self.work = Path(project_dir)
         key = hashlib.sha1(str(self.work).encode()).hexdigest()[:16]
         self.gitdir = data_dir() / "snapshots" / key
-        self.enabled = shutil.which("git") is not None and self.work != Path.home()
-        self.disabled_reason = "" if self.enabled else "git absent ou dossier personnel"
+        self.enabled = shutil.which("git") is not None and self.work not in (Path.home(), Path("/"))
+        self.disabled_reason = "" if self.enabled else "git absent, dossier personnel ou racine du système"
 
     def _git(self, *args: str, check: bool = True) -> str:
         r = subprocess.run(
@@ -62,7 +62,12 @@ class Snapshots:
                 return None
             self._git("add", "-A", ".", check=False)
             return self._git("write-tree")
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            # Dossier trop lourd : on n'impose pas 60 s d'attente à chaque tour.
+            self.enabled = False
+            self.disabled_reason = "dossier trop volumineux (délai dépassé)"
+            return None
+        except (RuntimeError, OSError):
             return None
 
     def _guard(self) -> bool:
