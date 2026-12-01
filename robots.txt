@@ -5,3 +5,5 @@ Allow: /
 # Si vous ajoutez un back-office ou un espace prive, bloquez-le ici :
 # Disallow: /admin/
 
+
+Sitemap: https://phanos-site.vercel.app/sitemap.xml
