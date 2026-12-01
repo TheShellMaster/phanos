@@ -189,10 +189,22 @@ def doctor() -> int:
     ):
         found = shutil.which(tool)
         print(f"{ok if found else warn} {tool:<4} {'présent' if found else 'absent'} — {why}")
+    import asyncio
+
     reg = ProviderRegistry(Config(os.getcwd()))
-    connected = reg.connected()
-    print(f"{ok if connected else bad} providers connectés : {', '.join(p.name for p in connected) or 'aucun'}")
-    if not connected:
+    try:
+        asyncio.run(reg.refresh())
+    except Exception:
+        pass
+    usable = [(p.name, len(reg.models.get(p.id, []))) for p in reg.connected() if reg.models.get(p.id)]
+    silent = [p.name for p in reg.connected() if not reg.models.get(p.id)]
+    print(
+        f"{ok if usable else bad} providers utilisables : "
+        + (", ".join(f"{n} ({c} modèles)" for n, c in usable) or "aucun")
+    )
+    if silent:
+        print(f"{warn} configurés mais injoignables ou sans modèle : {', '.join(silent)}")
+    if not usable:
         code = 1
         print("    → ajoutez une clé (GROQ_API_KEY, OPENROUTER_API_KEY…) dans ~/.env ou via /provider")
     print(f"  configuration : {config_dir()}")
