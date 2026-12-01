@@ -421,3 +421,11 @@ def test_latin1_file_read_and_edit_keep_accents(isolated_dirs):
     assert "café" in run(T._read({"filePath": "vieux.txt"}, c)).output
     run(T._edit({"filePath": "vieux.txt", "oldString": "crème", "newString": "brûlée"}, c))
     assert f.read_bytes() == "café brûlée\n".encode("cp1252")
+
+
+def test_grep_fallback_reads_latin1_skips_binary(isolated_dirs, monkeypatch):
+    monkeypatch.setattr(T.shutil, "which", lambda *a, **k: None)
+    (isolated_dirs / "v.txt").write_bytes("café\n".encode("cp1252"))
+    (isolated_dirs / "b.bin").write_bytes(b"\0cafe")
+    out = run(T._grep({"pattern": "caf"}, ctx(isolated_dirs))).output
+    assert "v.txt:1:café" in out and "b.bin" not in out
