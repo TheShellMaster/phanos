@@ -50,6 +50,8 @@ def summarize_tool_output(tool: str, status: str, state: dict) -> str:
         if not lines or lines[0].startswith("Aucun"):
             return "Aucun résultat"
         return f"{len(lines)} résultat" + ("s" if len(lines) > 1 else "")
+    if t == "task":
+        return f"Sous-agent terminé ({len(lines)} lignes de réponse)"
     if not lines:
         return "Terminé"
     return _clip(lines[-1] if t == "bash" else lines[0])
