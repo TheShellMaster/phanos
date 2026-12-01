@@ -1,8 +1,8 @@
 User-agent: *
 Allow: /
 
-# Aucune zone a ne pas indexer : le site est public.
-# Si vous ajoutez un back-office ou un espace prive, bloquez-le ici :
+# Aucune zone à ne pas indexer : le site est public.
+# Si vous ajoutez un back-office ou un espace privé, bloquez-le ici :
 # Disallow: /admin/
 
 
