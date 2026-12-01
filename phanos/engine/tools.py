@@ -602,7 +602,8 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     pattern = str(args.get("pattern") or "")
     root = ctx.resolve(str(args.get("path") or "."))
     await ctx.guard_external(root)
-    _require_dir(root)
+    if not root.is_file():
+        _require_dir(root)
     include = str(args.get("include") or "")
     if not pattern:
         raise ToolError("Le paramètre `pattern` est requis.")
@@ -630,7 +631,7 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
         def run() -> list[str]:
             res = []
-            for p in _walk(root):
+            for p in [root] if root.is_file() else _walk(root):
                 if include and not _glob_match(p.name, include):
                     continue
                 try:

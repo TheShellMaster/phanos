@@ -286,8 +286,9 @@ def test_search_tools_reject_missing_or_file_path(isolated_dirs):
     for fn, args in [(T._glob, {"pattern": "*"}), (T._grep, {"pattern": "a"}), (T._list, {})]:
         with pytest.raises(T.ToolError, match="Dossier introuvable"):
             run(fn({**args, "path": "nope"}, c))
-        with pytest.raises(T.ToolError, match="pas un dossier"):
-            run(fn({**args, "path": "f.txt"}, c))
+        if fn is not T._grep:  # grep accepte un fichier unique
+            with pytest.raises(T.ToolError, match="pas un dossier"):
+                run(fn({**args, "path": "f.txt"}, c))
 
 
 def test_safe_bash_rejects_writing_or_executing_flags():
@@ -514,3 +515,12 @@ def test_list_args_sent_as_json_text(isolated_dirs):
     run(T._read({"filePath": "x.txt"}, c))
     run(T._multiedit({"filePath": "x.txt", "edits": json.dumps([{"oldString": "un", "newString": "deux"}])}, c))
     assert f.read_text() == "deux\n"
+
+
+def test_grep_single_file(isolated_dirs, monkeypatch):
+    (isolated_dirs / "a.py").write_text("def f():\n    pass\n")
+    for rg in (True, False):
+        if not rg:
+            monkeypatch.setattr(T.shutil, "which", lambda _: None)
+        out = run(T._grep({"pattern": "def", "path": "a.py"}, ctx(isolated_dirs))).output
+        assert "def f" in out
