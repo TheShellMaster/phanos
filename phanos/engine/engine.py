@@ -798,8 +798,12 @@ class PhanosEngine:
             child.agent = spec.name
             self._policies[child.id] = policy  # le sous-agent hérite des autorisations
             msgs: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
-            text = await self._loop(child, spec, msgs, provider_id, model_id, abort, emit=False, progress=on_progress)
-            self._policies.pop(child.id, None)
+            try:
+                text = await self._loop(
+                    child, spec, msgs, provider_id, model_id, abort, emit=False, progress=on_progress
+                )
+            finally:
+                self._policies.pop(child.id, None)
             return text or "(le sous-agent n'a rien renvoyé)"
 
         ctx = ToolContext(
