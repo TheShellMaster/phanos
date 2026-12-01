@@ -25,6 +25,26 @@ from phanos.ui.widgets.claude_tools.tool_call_widget import (
 from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS, render_frame
 
 
+def summarize_tool_output(tool: str, status: str, state: dict) -> str:
+    """Résumé d'une ligne du résultat d'un outil pour le mode non interactif."""
+    raw = str(state.get("output") or state.get("error") or "").strip()
+    lines = [ln for ln in raw.splitlines() if ln.strip()]
+    if status == "error":
+        return (lines[0] if lines else "Erreur")[:100]
+    t = tool.lower()
+    if t == "read":
+        return f"{len(lines)} lignes lues"
+    if t in ("edit", "multiedit", "apply_patch", "patch"):
+        return "Fichier modifié"
+    if t == "write":
+        return "Fichier écrit"
+    if t in ("grep", "glob", "list", "ls"):
+        return f"{len(lines)} résultats" if lines else "Aucun résultat"
+    if not lines:
+        return "Terminé"
+    return lines[-1].strip()[:100] if t == "bash" else lines[0][:100]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(
         add_help=False,
@@ -223,8 +243,7 @@ async def _run_single_prompt_cli(
                         t = Text()
                         t.append(f"{BULLET_CHAR} ", style=f"bold {color}")
                         t.append(f"{label}({arg})\n", style="bold #F4ECE1")
-                        out_lines = str(state.get("output") or state.get("error") or "").strip().splitlines()
-                        summary = out_lines[0][:100] if out_lines else "Completed"
+                        summary = summarize_tool_output(str(part.get("tool") or ""), status, state)
                         t.append(f"{TREE_CONNECTOR}{summary}", style="#9E9484")
                         console.print(t)
                 elif ptype == "text" and part.get("text"):

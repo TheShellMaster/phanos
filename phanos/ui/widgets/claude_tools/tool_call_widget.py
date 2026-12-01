@@ -49,6 +49,10 @@ def format_tool_header(tool_name: str, tool_input: dict[str, Any] | None) -> tup
 
     if t == "bash":
         cmd = str(inp.get("command", "")).strip().replace("\n", " ; ")
+        base = BASE_DIR or os.getcwd()
+        for prefix in (f"cd {base} && ", f'cd "{base}" && ', f"cd {base}; "):
+            cmd = cmd.removeprefix(prefix)
+        cmd = cmd.replace(base + os.sep, "")
         if len(cmd) > 90:
             cmd = cmd[:87] + "…"
         return ("Bash", cmd or str(inp.get("description", "")))

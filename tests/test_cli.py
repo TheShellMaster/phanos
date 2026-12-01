@@ -56,3 +56,20 @@ def test_subcommand_help_does_not_run(monkeypatch, capsys):
         assert e.value.code == 0
     assert called == []
     assert "utilisation : phanos doctor" in capsys.readouterr().out
+
+
+def test_summarize_tool_output():
+    from phanos._cli import summarize_tool_output as s
+
+    assert s("read", "completed", {"output": "1 a\n2 b"}) == "2 lignes lues"
+    assert s("edit", "completed", {"output": "/abs/path/x.py modifié"}) == "Fichier modifié"
+    assert s("bash", "completed", {"output": ".\n1 passed in 0.1s"}) == "1 passed in 0.1s"
+    assert s("grep", "completed", {"output": ""}) == "Aucun résultat"
+    assert s("bash", "error", {"error": "boom\ndetail"}) == "boom"
+
+
+def test_bash_header_hides_project_dir(monkeypatch):
+    from phanos.ui.widgets.claude_tools import tool_call_widget as w
+
+    monkeypatch.setattr(w, "BASE_DIR", "/p/proj")
+    assert w.format_tool_header("bash", {"command": "cd /p/proj && pytest /p/proj/tests"}) == ("Bash", "pytest tests")
