@@ -65,6 +65,8 @@ def test_summarize_tool_output():
     assert s("edit", "completed", {"output": "/abs/path/x.py modifié"}) == "Fichier modifié"
     assert s("bash", "completed", {"output": ".\n1 passed in 0.1s"}) == "1 passed in 0.1s"
     assert s("grep", "completed", {"output": ""}) == "Aucun résultat"
+    assert s("glob", "completed", {"output": "Aucun fichier trouvé."}) == "Aucun résultat"
+    assert s("glob", "completed", {"output": "a.py"}) == "1 résultat"
     assert s("bash", "error", {"error": "boom\ndetail"}) == "boom"
 
 

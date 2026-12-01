@@ -391,9 +391,22 @@ async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
     def run() -> list[Path]:
         pat = pattern if "/" in pattern or pattern.startswith("**") else f"**/{pattern}"
-        hits = [
-            p for p in _walk(root) if fnmatch.fnmatch(str(p.relative_to(root)), pat) or fnmatch.fnmatch(p.name, pattern)
-        ]
+        # `**/` couvre aussi zéro dossier : `**/*.py` doit trouver `calc.py` à la racine.
+        pats, todo = {pat}, [pat]
+        while todo:
+            cur = todo.pop()
+            i = cur.find("**/")
+            while i != -1:
+                variant = cur[:i] + cur[i + 3 :]
+                if variant not in pats:
+                    pats.add(variant)
+                    todo.append(variant)
+                i = cur.find("**/", i + 1)
+        hits = []
+        for p in _walk(root):
+            rel = str(p.relative_to(root))
+            if any(fnmatch.fnmatch(rel, q) for q in pats) or fnmatch.fnmatch(p.name, pattern):
+                hits.append(p)
         hits.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
         return hits
 

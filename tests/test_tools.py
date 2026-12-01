@@ -87,7 +87,11 @@ def test_glob_grep_list_bash(isolated_dirs):
     (isolated_dirs / "src").mkdir()
     (isolated_dirs / "src" / "x.py").write_text("needle = 1\n")
     c = ctx(isolated_dirs)
-    assert "x.py" in run(T._glob({"pattern": "**/*.py"}, c)).output
+    (isolated_dirs / "racine.py").write_text("")
+    out = run(T._glob({"pattern": "**/*.py"}, c)).output
+    assert "x.py" in out and "racine.py" in out
+    assert "racine.py" in run(T._glob({"pattern": "*.py"}, c)).output
+    assert "x.py" in run(T._glob({"pattern": "src/**/*.py"}, c)).output
     assert "needle" in run(T._grep({"pattern": "needle"}, c)).output
     assert "src" in run(T._list({}, c)).output
     assert "bonjour" in run(T._bash({"command": "echo bonjour", "description": "t"}, c)).output

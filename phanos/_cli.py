@@ -39,7 +39,9 @@ def summarize_tool_output(tool: str, status: str, state: dict) -> str:
     if t == "write":
         return "Fichier écrit"
     if t in ("grep", "glob", "list", "ls"):
-        return f"{len(lines)} résultats" if lines else "Aucun résultat"
+        if not lines or lines[0].startswith("Aucun"):
+            return "Aucun résultat"
+        return f"{len(lines)} résultat" + ("s" if len(lines) > 1 else "")
     if not lines:
         return "Terminé"
     return lines[-1].strip()[:100] if t == "bash" else lines[0][:100]
