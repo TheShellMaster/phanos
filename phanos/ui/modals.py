@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
@@ -152,7 +153,7 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
         self._discovered_models: list[str] = []
 
     def compose(self) -> ComposeResult:
-        connected_ids = ", ".join(sorted(self.catalog.providers.keys())) or "phanos"
+        connected_ids = ", ".join(sorted(self.catalog.providers.keys())) or "aucun"
         with Vertical(id="modal-dialog"):
             yield Label("🔌 Gestionnaire de Providers IA (/provider)", id="modal-title")
             yield Label(
@@ -194,6 +195,7 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
         except Exception as exc:
             status_lbl.update(f"✗ Échec de découverte /models : {exc}")
 
+    @on(Input.Submitted, "#prov-id-input, #prov-key-input, #prov-url-input")
     @on(Button.Pressed, "#btn-save")
     async def _on_save(self) -> None:
         prov_id = self.query_one("#prov-id-input", Input).value.strip()
@@ -224,6 +226,11 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
 
             await self.catalog.refresh(self.client)
             self.dismiss({"provider_id": prov_id, "models_count": len(self._discovered_models)})
+        except httpx.HTTPError as exc:
+            status_lbl.update(
+                f"✗ Impossible de joindre {base_url.rstrip('/')}/models — vérifiez l'URL et que le serveur tourne "
+                f"({type(exc).__name__})."
+            )
         except Exception as exc:
             status_lbl.update(f"✗ Erreur lors de l'enregistrement : {exc}")
 
