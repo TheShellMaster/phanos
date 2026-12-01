@@ -112,7 +112,11 @@
           <article class="h-card reveal"><h3>Permissions fines</h3><p>Pour chaque outil, une règle : <code>allow</code>, <code>ask</code> ou <code>deny</code>, et pour <code>bash</code>, une règle par motif de commande. Lire hors du dossier du projet demande aussi votre accord, tout comme une commande chaînée, redirigée ou qui lit une variable d'environnement (où dorment vos clés). « Toujours » retient l'autorisation pour la session, mais seulement pour la commande exacte quand elle est destructrice (<code>rm</code>, <code>git push</code>…), et pour le site demandé quand une page redirige ailleurs.</p></article>
           <article class="h-card reveal"><h3>Votre système Linux</h3><p>Posez une question en français : « Combien de place reste-t-il sur le disque ? », « Qu'est-ce qui mange la mémoire ? ». Phanos choisit les commandes (<code>df</code>, <code>free</code>, <code>ps</code>, <code>systemctl status</code>…), les lance et résume la réponse. Les commandes qui ne font que lire passent directement ; tout ce qui modifie le système attend votre accord.</p></article>
           <article class="h-card reveal"><h3>Build et plan</h3><p><kbd>Tab</kbd> bascule entre l'agent qui modifie le code et l'agent plan, en lecture seule, qui explore puis propose un plan.</p></article>
-          <article class="h-card reveal"><h3>Sous-agents</h3><p>Une recherche longue est confiée à un sous-agent. Il travaille dans son propre contexte et ne renvoie que sa conclusion.</p></article>
+          <article class="h-card reveal"><h3>Sous-agents</h3><p>Une recherche longue est confiée à un sous-agent, via l'outil <code>task</code>. Il travaille dans son propre contexte et ne renvoie que sa conclusion.</p></article>
+          <article class="h-card reveal"><h3>Agents personnalisés</h3><p>Un fichier Markdown dans <code>.phanos/agents/</code> (ou <code>.claude/agents/</code>) définit un agent : description, mode, outils autorisés, température. Sans aucun outil d'écriture, il passe en lecture seule. <code>/agents</code> les liste, <code>/agent</code> en change.</p></article>
+          <article class="h-card reveal"><h3>Commandes personnalisées</h3><p>Un fichier dans <code>.phanos/commands/test.md</code> devient la commande <code>/test</code>, avec <code>$ARGUMENTS</code>. Tapez <code>/</code> pour le menu : descriptions, flèches, Tab complète, Entrée exécute.</p></article>
+          <article class="h-card reveal"><h3>Hooks</h3><p>Des commandes shell déclenchées par les événements <code>PreToolUse</code>, <code>PostToolUse</code>, <code>UserPromptSubmit</code> et <code>Stop</code>, au format Claude Code. Un code de sortie 2 bloque l'action et renvoie l'erreur au modèle. Lues depuis votre config seule : un dépôt cloné n'exécute rien.</p></article>
+          <article class="h-card reveal"><h3>Serveurs MCP</h3><p>Branchez des serveurs MCP (stdio ou HTTP) au format Claude Code ou opencode. Leurs outils apparaissent sous <code>serveur_outil</code> et demandent votre accord. Un <code>.mcp.json</code> de projet ne démarre qu'après <code>/mcp approve</code>.</p></article>
           <article class="h-card reveal"><h3>Garde-fou anti-boucle</h3><p>Si le même appel revient trois fois de suite, Phanos s'arrête et vous demande avant de continuer.</p></article>
           <article class="h-card reveal"><h3>Compaction</h3><p>Quand le contexte approche de sa limite, les anciennes sorties d'outils sont élaguées, puis l'historique est résumé en point de reprise.</p></article>
           <article class="h-card reveal"><h3>Sessions</h3><p>Chaque session est enregistrée en local : reprise (<code>phanos -c</code>), bifurcation, renommage et export Markdown ou JSON. Un clic sur un message ouvre ses options.</p></article>
@@ -146,6 +150,12 @@
       <span class="c-key">"rm -rf*"</span>:     <span class="c-str">"deny"</span>,
       <span class="c-key">"*"</span>:           <span class="c-str">"ask"</span>
     }
+  },
+  <span class="c-key">"mcpServers"</span>: {
+    <span class="c-key">"fichiers"</span>: { <span class="c-key">"command"</span>: <span class="c-str">"npx"</span>, <span class="c-key">"args"</span>: [<span class="c-str">"-y"</span>, <span class="c-str">"@modelcontextprotocol/server-filesystem"</span>, <span class="c-str">"."</span>] }
+  },
+  <span class="c-key">"hooks"</span>: {
+    <span class="c-key">"PostToolUse"</span>: [{ <span class="c-key">"matcher"</span>: <span class="c-str">"edit"</span>, <span class="c-key">"hooks"</span>: [{ <span class="c-key">"type"</span>: <span class="c-str">"command"</span>, <span class="c-key">"command"</span>: <span class="c-str">"ruff format -q ."</span> }] }]
   }
 }</pre>
       </div>
@@ -236,6 +246,8 @@
           <div class="reveal"><code class="mono">phanos -p "explique ce dépôt"</code><p>Pose une seule question, sans interface.</p></div>
           <div class="reveal"><code class="mono">phanos --models</code><p>Liste les modèles disponibles avec vos clés.</p></div>
           <div class="reveal"><code class="mono">/model · /agent · /provider</code><p>Changent de modèle, d'agent ou de fournisseur en cours de session.</p></div>
+          <div class="reveal"><code class="mono">/agents · /hooks · /mcp</code><p>Listent les agents, les hooks et les serveurs MCP configurés.</p></div>
+          <div class="reveal"><code class="mono">/usage · /cost · /context · /compact</code><p>Tokens, coût, remplissage du contexte, et résumé pour libérer de la place.</p></div>
           <div class="reveal"><code class="mono">phanos serve</code><p>API HTTP locale (JSON et flux SSE) pour piloter Phanos depuis un éditeur ou un script.</p></div>
           <div class="reveal"><code class="mono">phanos upgrade · doctor · uninstall</code><p>Mise à jour, diagnostic et désinstallation propre.</p></div>
         </div>
