@@ -61,7 +61,22 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         _warn(path, "un objet JSON {…} est attendu")
         return {}
+    for key, typ, label in _TYPED_KEYS:
+        if key in data and not isinstance(data[key], typ):
+            # Clé ignorée seule (le reste du fichier s'applique), mais jamais en silence.
+            if f"{path}:{key}" not in _WARNED:
+                _WARNED.add(f"{path}:{key}")
+                print(f"phanos : « {key} » ignoré ({path}) : {label} attendu", file=sys.stderr)
+            del data[key]
     return data
+
+
+_TYPED_KEYS = (
+    ("model", str, "texte"),
+    ("small_model", str, "texte"),
+    ("permission", dict, "objet {…}"),
+    ("provider", dict, "objet {…}"),
+)
 
 
 def _write_json(path: Path, data: dict[str, Any], private: bool = False) -> None:
