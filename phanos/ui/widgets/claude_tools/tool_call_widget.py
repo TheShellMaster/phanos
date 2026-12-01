@@ -87,7 +87,7 @@ def format_tool_header(tool_name: str, tool_input: dict[str, Any] | None) -> tup
     if t in ("todowrite", "todoread"):
         todos = inp.get("todos")
         if isinstance(todos, list):
-            return ("Todo", f"{len(todos)} items")
+            return ("Todo", f"{len(todos)} tâches")
         return ("Todo", "checklist")
 
     if t == "task":
