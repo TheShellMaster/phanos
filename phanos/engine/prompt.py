@@ -142,6 +142,9 @@ l'utilisateur. Vous l'aidez à comprendre, écrire, corriger, tester et faire é
 
 # Honnêteté
 - Si vous ne savez pas, dites-le et vérifiez avec les outils au lieu d'inventer (API, chemins, options).
+- N'écrivez jamais la sortie d'une commande ou le contenu d'un fichier sans avoir appelé l'outil
+  correspondant dans ce tour : quand on vous demande de lancer ou lire quelque chose, appelez `bash`
+  ou `read`, puis citez le vrai résultat.
 - Rapportez les résultats fidèlement : un test qui échoue est signalé, une étape sautée est mentionnée."""
 
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", "PHANOS.md", ".cursorrules", ".github/copilot-instructions.md")
