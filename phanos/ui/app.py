@@ -200,7 +200,7 @@ class PhanosApp(App[None]):
         self._sse_task: asyncio.Task[None] | None = None
         self._activity: str = "idle"
         self._turns: int = 0
-        self._redo_stack: list[list[dict[str, Any]]] = []
+        self._redo_stack: list[tuple[list[dict[str, Any]], dict[str, Any]]] = []
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="main-scroll"):
@@ -665,14 +665,16 @@ class PhanosApp(App[None]):
 
     async def _revert_to(self, turn: int) -> bool:
         try:
-            removed = self.client.truncate_at_turn(self.session_id, turn)
+            removed, redo = await asyncio.to_thread(self.client.truncate_at_turn, self.session_id, turn)
         except (RuntimeError, IndexError) as exc:
             self._append_system_notice(f"✗ {exc}", is_error=True)
             return False
-        self._redo_stack.append(removed)
+        self._redo_stack.append((removed, redo))
         await self._render_history()
-        self._append_system_notice("↶ Retiré de la conversation (/redo pour rétablir). "
-                                   "Les fichiers déjà modifiés sur le disque ne sont pas restaurés.")
+        files = redo.get("files") or []
+        detail = (f" · {len(files)} fichier(s) restauré(s) : {', '.join(files[:5])}{'…' if len(files) > 5 else ''}"
+                  if files else " · aucun fichier à restaurer")
+        self._append_system_notice(f"↶ Annulé (/redo pour rétablir){detail}")
         return True
 
     async def action_undo(self) -> None:
@@ -685,9 +687,10 @@ class PhanosApp(App[None]):
         if not self._redo_stack:
             self._append_system_notice("Rien à rétablir.", is_error=True)
             return
-        self.client.restore_messages(self.session_id, self._redo_stack.pop())
+        removed, redo = self._redo_stack.pop()
+        files = await asyncio.to_thread(self.client.restore_messages, self.session_id, removed, redo)
         await self._render_history()
-        self._append_system_notice("↷ Échange rétabli.")
+        self._append_system_notice(f"↷ Rétabli" + (f" · {len(files)} fichier(s)" if files else ""))
 
     async def _fork(self, turn: int | None) -> None:
         if self.is_busy:

@@ -33,6 +33,7 @@ from phanos.engine.prompt import (
     AgentSpec,
     build_system_prompt,
 )
+from phanos.engine.snapshot import Snapshots
 from phanos.engine.tools import TOOLS, PermissionDenied, ToolContext, ToolError
 
 DOOM_LOOP_THRESHOLD = 3
@@ -59,10 +60,12 @@ class Session:
         self.todos: list[dict[str, Any]] = []
         self.read_files: set[str] = set()
         self.agent = "build"
+        self.snapshots: list[str | None] = []  # un instantané par demande de l'utilisateur
 
     def to_json(self) -> dict[str, Any]:
         return {"id": self.id, "directory": self.directory, "title": self.title, "created": self.created,
-                "updated": self.updated, "messages": self.messages, "todos": self.todos, "agent": self.agent}
+                "updated": self.updated, "messages": self.messages, "todos": self.todos, "agent": self.agent,
+                "snapshots": self.snapshots}
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Session:
@@ -72,6 +75,7 @@ class Session:
         s.messages = list(data.get("messages") or [])
         s.todos = list(data.get("todos") or [])
         s.agent = str(data.get("agent") or "build")
+        s.snapshots = list(data.get("snapshots") or [])
         return s
 
     def info(self) -> dict[str, Any]:
@@ -121,6 +125,7 @@ class PhanosEngine:
         self.config = Config(self.project_dir)
         self.registry = ProviderRegistry(self.config)
         self.store = SessionStore()
+        self.snap = Snapshots(self.project_dir)
         self.sessions: dict[str, Session] = {}
         self._subscribers: list[asyncio.Queue[dict[str, Any]]] = []
         self._running: dict[str, asyncio.Task[None]] = {}
@@ -240,21 +245,35 @@ class PhanosEngine:
         """Messages bruts de la session (pour réafficher une session reprise)."""
         return list(self._session(session_id).messages)
 
-    def truncate_at_turn(self, session_id: str, turn: int) -> list[dict[str, Any]]:
-        """Supprime le tour `turn` (0 = première demande) et tout ce qui suit. Renvoie ce qui a été retiré."""
+    def truncate_at_turn(self, session_id: str, turn: int,
+                         restore_files: bool = True) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Supprime le tour `turn` (0 = première demande) et tout ce qui suit, et restaure les fichiers
+        dans l'état d'avant cette demande. Renvoie (messages retirés, infos de rétablissement)."""
         if self.is_running(session_id):
             raise RuntimeError("Interrompez la génération en cours d'abord (esc).")
         s = self._session(session_id)
         pos = self._user_positions(s)
         if not 0 <= turn < len(pos):
             raise IndexError("Message introuvable.")
+        redo: dict[str, Any] = {"snapshots": s.snapshots[turn:], "tree": None, "files": []}
+        tree = s.snapshots[turn] if turn < len(s.snapshots) else None
+        if restore_files and tree:
+            redo["tree"] = self.snap.take()
+            redo["files"] = self.snap.restore(tree)
         removed = s.messages[pos[turn]:]
         del s.messages[pos[turn]:]
+        del s.snapshots[turn:]
         self.store.save(s)
-        return removed
+        return removed, redo
 
-    def restore_messages(self, session_id: str, messages: list[dict[str, Any]]) -> None:
+    def restore_messages(self, session_id: str, messages: list[dict[str, Any]],
+                         redo: dict[str, Any] | None = None) -> list[str]:
         s = self._session(session_id)
+        files: list[str] = []
+        if redo:
+            if redo.get("tree"):
+                files = self.snap.restore(redo["tree"])
+            s.snapshots.extend(redo.get("snapshots") or [])
         s.messages.extend(messages)
         self.store.save(s)
 
@@ -266,6 +285,7 @@ class PhanosEngine:
         new = Session(_id("ses"), src.directory, f"{src.title} (bifurcation)")
         new.messages = json.loads(json.dumps(src.messages[:cut]))
         new.agent = src.agent
+        new.snapshots = list(src.snapshots[: len([p for p in pos if p < cut])])
         self.sessions[new.id] = new
         self.store.save(new)
         return new.info()
@@ -300,6 +320,7 @@ class PhanosEngine:
         tail = s.messages[len(head):]
         s.messages[:] = [{"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
                          {"role": "assistant", "content": "Compris, je reprends à partir de ce point."}, *tail]
+        s.snapshots = s.snapshots[-sum(1 for m in tail if m.get("role") == "user"):] if tail else []
         self.store.save(s)
         return len(s.messages) < before
 
@@ -379,6 +400,9 @@ class PhanosEngine:
         self.publish("session.status", {"sessionID": sid, "status": {"type": "busy"}})
         user_id = _id("msg")
         self.publish("message.updated", {"info": {"id": user_id, "sessionID": sid, "role": "user"}})
+        turn = len(self._user_positions(session))
+        tree = await asyncio.to_thread(self.snap.take)
+        session.snapshots = (session.snapshots + [None] * turn)[:turn] + [tree]
         session.messages.append({"role": "user", "content": text})
         if session.title == "Nouvelle session":
             session.title = " ".join(text.split())[:60]
