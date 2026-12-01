@@ -8,7 +8,7 @@
 
 ## No toolchain — do not invent one
 
-- There is **no `package.json`, no lockfile, no bundler, no linter/formatter, no tests, no CI, and no task runner**. Never run install commands (`npm install`, `pip install`) or scaffold tooling; nothing here is installed.
+- There is **no `package.json`, no lockfile, no bundler, no linter/formatter, no tests, CI = `.github/workflows/check.yml` (local links / no inline script), and no task runner**. Never run install commands (`npm install`, `pip install`) or scaffold tooling; nothing here is installed.
 - The site is plain static files. Every asset path is relative, so opening `index.html` over `file://` works. To test in a browser over HTTP: `python3 -m http.server 8080` from the repo root.
 
 ## The only real developer commands

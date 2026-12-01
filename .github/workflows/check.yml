@@ -1,0 +1,24 @@
+name: check
+on: [push, pull_request]
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Liens et ressources locales
+        run: |
+          python3 - <<'PY'
+          import re, pathlib, sys
+          bad = []
+          for page in pathlib.Path(".").glob("*.html"):
+              html = page.read_text(encoding="utf-8")
+              for ref in re.findall(r'(?:src|href)="([^"#?]+)', html):
+                  if re.match(r"(https?:|mailto:|data:|//)", ref):
+                      continue
+                  if not pathlib.Path(ref).exists():
+                      bad.append(f"{page}: {ref}")
+              if "<script>" in html:
+                  bad.append(f"{page}: script inline interdit par la CSP")
+          print("\n".join(bad) or "OK")
+          sys.exit(1 if bad else 0)
+          PY
