@@ -122,3 +122,82 @@ class TestEarlyPrompt(unittest.IsolatedAsyncioTestCase):
             await app.submit_user_prompt("bonjour")
             self.assertEqual(app._early_prompts, ["bonjour"])
             self.assertTrue(app.is_busy)
+
+
+class TestSlashMenu(unittest.IsolatedAsyncioTestCase):
+    async def test_slash_lists_and_completes(self) -> None:
+        from textual.widgets import Input, Static
+
+        app = PhanosApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            inp = app.query_one("#prompt-input", Input)
+            inp.focus()
+            await pilot.press("/")
+            await pilot.pause(0.1)
+            menu = app.query_one("#slash-menu", Static)
+            self.assertTrue(menu.display)
+            self.assertIn("/help", str(menu.render()))
+            await pilot.press("m", "o")
+            await pilot.press("down")
+            await pilot.pause(0.1)
+            self.assertEqual(app._slash_pick(), "/models")
+            await pilot.press("tab")
+            await pilot.pause(0.1)
+            self.assertEqual(inp.value, "/models ")
+            self.assertFalse(menu.display)
+            inp.value = "/he"
+            await pilot.pause(0.1)
+            await pilot.press("escape")
+            self.assertFalse(menu.display)
+
+
+class TestInfoCommands(unittest.IsolatedAsyncioTestCase):
+    async def test_usage_permissions_config(self) -> None:
+        app = PhanosApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            for _ in range(150):
+                if app.session_id:
+                    break
+                await pilot.pause(0.2)
+            self.assertIn("Contexte", app._usage_report("/usage"))
+            self.assertIn("Coût", app._usage_report("/cost"))
+            self.assertIn("bash", app._permissions_report())
+            for cmd in ("/usage", "/context", "/permissions", "/config"):
+                await app._handle_slash_command(cmd)
+
+
+class TestCustomCommandsAndTools(unittest.IsolatedAsyncioTestCase):
+    async def test_custom_command_memory_doctor(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from textual.widgets import Input
+
+        d = Path(tempfile.mkdtemp())
+        (d / ".claude/commands").mkdir(parents=True)
+        (d / ".claude/commands/explique.md").write_text(
+            "---\ndescription: Expliquer un fichier\n---\nExplique $ARGUMENTS"
+        )
+        app = PhanosApp(project_dir=str(d))
+        sent: list[str] = []
+
+        async def fake_submit(text: str) -> None:
+            sent.append(text)
+
+        async with app.run_test(size=(120, 40)) as pilot:
+            app.submit_user_prompt = fake_submit  # type: ignore[method-assign]
+            inp = app.query_one("#prompt-input", Input)
+            inp.focus()
+            await pilot.press("/", "e", "x")
+            await pilot.pause(0.1)
+            self.assertIn("/explique", app._slash_matches())
+            self.assertIn("personnalisée", app._command_help("/explique"))
+            await app._handle_slash_command("/explique main.py")
+            self.assertEqual(sent, ["Explique main.py"])
+            await app._handle_slash_command("/review")
+            self.assertIn("git diff", sent[-1])
+            app._memory("Toujours répondre en français")
+            self.assertIn("- Toujours répondre en français", (d / "AGENTS.md").read_text())
+            report = await app._doctor_report()
+            self.assertIn("Diagnostic Phanos", report)
+            self.assertIn("Commandes perso", report)

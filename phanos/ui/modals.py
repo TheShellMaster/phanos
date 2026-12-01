@@ -44,9 +44,7 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
 
     def compose(self) -> ComposeResult:
         title_str = (
-            "🔥 Sélecteur de Modèles — PROMO GRATUITS (0$)"
-            if self.promo_only
-            else "🔥 Sélecteur de Modèles Phanos (/model)"
+            "Sélecteur de Modèles — PROMO GRATUITS (0$)" if self.promo_only else "Sélecteur de Modèles Phanos (/model)"
         )
         with Vertical(id="modal-dialog"):
             yield Label(title_str, id="modal-title")
@@ -115,9 +113,9 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
                 label.append(f" [{entry.provider_name}] ", style="#D9AE62")
 
             if entry.supports_tool_call:
-                label.append(" 🛠 tools", style="#7EC699")
+                label.append(" tools", style="#7EC699")
             if entry.supports_reasoning:
-                label.append(" 🧠 reasoning", style="#66D9EF")
+                label.append(" raisonnement", style="#66D9EF")
 
             opt_list.add_option(Option(label, id=entry.full_id))
 
@@ -155,7 +153,7 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
     def compose(self) -> ComposeResult:
         connected_ids = ", ".join(sorted(self.catalog.providers.keys())) or "aucun"
         with Vertical(id="modal-dialog"):
-            yield Label("🔌 Gestionnaire de Providers IA (/provider)", id="modal-title")
+            yield Label("Gestionnaire de Providers IA (/provider)", id="modal-title")
             yield Label(
                 f"Providers connectés : {connected_ids}",
                 id="modal-subtitle",
@@ -172,8 +170,8 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
             )
             yield Label("", id="prov-discovery-status")
             with Horizontal(id="modal-buttons"):
-                yield Button("🔍 Découvrir /models", id="btn-discover", variant="default")
-                yield Button("💾 Connecter & Enregistrer", id="btn-save", variant="warning")
+                yield Button("Découvrir /models", id="btn-discover", variant="default")
+                yield Button("Connecter & Enregistrer", id="btn-save", variant="warning")
                 yield Button("Annuler", id="btn-cancel", variant="error")
 
     @on(Button.Pressed, "#btn-discover")
@@ -183,10 +181,10 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
         status_lbl = self.query_one("#prov-discovery-status", Label)
 
         if not base_url:
-            status_lbl.update("⚠ Renseignez une Base URL (ex: https://.../v1) pour interroger /models en direct.")
+            status_lbl.update("Renseignez une Base URL (ex: https://.../v1) pour interroger /models en direct.")
             return
 
-        status_lbl.update(f"⏳ Appel HTTP GET {base_url.rstrip('/')}/models en cours…")
+        status_lbl.update(f"Appel HTTP GET {base_url.rstrip('/')}/models en cours…")
         try:
             models = await discover_openai_compatible_models(base_url, api_key)
             self._discovered_models = models
@@ -204,7 +202,7 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
         status_lbl = self.query_one("#prov-discovery-status", Label)
 
         if not prov_id:
-            status_lbl.update("⚠ L'identifiant du provider est requis.")
+            status_lbl.update("L'identifiant du provider est requis.")
             return
 
         try:
@@ -220,7 +218,7 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
                 )
             else:
                 if not api_key:
-                    status_lbl.update("⚠ Une clé API est requise pour connecter ce provider.")
+                    status_lbl.update("Une clé API est requise pour connecter ce provider.")
                     return
                 await self.client.set_provider_api_key(prov_id, api_key)
 
@@ -261,7 +259,7 @@ class PermissionModal(ModalScreen[str]):
         patterns = self.props.get("patterns") or []
         pat_str = ", ".join(str(p) for p in patterns) if isinstance(patterns, list) else str(patterns)
         with Vertical(id="modal-dialog"):
-            yield Label(f"🛡 Autorisation requise : {perm_type}", id="modal-title")
+            yield Label(f"Autorisation requise : {perm_type}", id="modal-title")
             yield Label(f"Cible / commande : {pat_str}", id="modal-subtitle")
             with Horizontal(id="modal-buttons"):
                 yield Button("Oui (o)", id="btn-once", variant="success")

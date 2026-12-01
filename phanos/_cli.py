@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
         add_help=False,
         prog="phanos",
         description=(
-            "🔥 Phanos CLI — Agent IA en terminal avec avatar Phénix Braille mobile, "
+            "Phanos CLI — Agent IA en terminal avec avatar Phénix Braille mobile, "
             "moteur agentique intégré, modèles gratuits et affichage d'outils en temps réel."
         ),
         epilog=SUBCOMMANDS_HELP,
@@ -149,7 +149,7 @@ async def _list_models_cli(project_dir: str) -> int:
         phoenix_art = render_frame(STARTING_DOTS)
         console.print(phoenix_art)
         console.print(
-            f"[bold #FFC247]🔥 Catalogue de Modèles Phanos CLI[/] "
+            f"[bold #FFC247]Catalogue de Modèles Phanos CLI[/] "
             f"([#7EC699]{len(catalog.providers)} providers connectés[/], [#F4ECE1]{len(models)} modèles découverts[/])\n"
         )
         for entry in models:
@@ -158,8 +158,8 @@ async def _list_models_cli(project_dir: str) -> int:
                 if entry.is_promo_free
                 else f"[#D9AE62][{entry.provider_name}][/]"
             )
-            tools = "[#7EC699]🛠 tools[/]" if entry.supports_tool_call else ""
-            reason = "[#66D9EF]🧠 reasoning[/]" if entry.supports_reasoning else ""
+            tools = "[#7EC699]tools[/]" if entry.supports_tool_call else ""
+            reason = "[#66D9EF]raisonnement[/]" if entry.supports_reasoning else ""
             console.print(f"  • [bold #F4ECE1]{entry.full_id:<44}[/] {badge} {tools} {reason}")
         return 0
     finally:
@@ -200,11 +200,11 @@ async def _run_single_prompt_cli(
         elif entry is None:
             entry = catalog.get_default_model()
             Console(stderr=True).print(
-                f"[#D9AE62]⚠ Modèle « {model_str} » introuvable : {entry.full_id} utilisé (liste : phanos --models).[/]"
+                f"[#D9AE62]Modèle « {model_str} » introuvable : {entry.full_id} utilisé (liste : phanos --models).[/]"
             )
         if not model_str and catalog.preferred and catalog.find_model(catalog.preferred) is None:
             Console(stderr=True).print(
-                f"[#D9AE62]⚠ Modèle configuré « {catalog.preferred} » indisponible : {entry.full_id} utilisé.[/]"
+                f"[#D9AE62]Modèle configuré « {catalog.preferred} » indisponible : {entry.full_id} utilisé.[/]"
             )
 
         from phanos.ui.widgets.claude_tools import tool_call_widget as _tcw
@@ -218,7 +218,7 @@ async def _run_single_prompt_cli(
             sid = str((await client.create_session())["id"])
 
         console.print(
-            f"[bold #FFC247]🔥 Phanos[/] [dim]│[/] [#F4ECE1]{entry.full_id}[/] "
+            f"[bold #FFC247]Phanos[/] [dim]│[/] [#F4ECE1]{entry.full_id}[/] "
             f"[dim]│[/] [bold #7EC699]{'gratuit' if entry.is_promo_free else entry.provider_name}[/]"
         )
 
@@ -300,12 +300,12 @@ async def _run_single_prompt_cli(
                 if auto_approve:
                     reply = "always"
                 elif sys.stdin.isatty():
-                    answer = await asyncio.to_thread(input, f"\n⚠ Autoriser {what} ? [o]ui / [t]oujours / [N]on : ")
+                    answer = await asyncio.to_thread(input, f"\nAutoriser {what} ? [o]ui / [t]oujours / [N]on : ")
                     a = answer.strip().lower()
                     reply = "always" if a.startswith("t") else "once" if a.startswith(("o", "y")) else "reject"
                 else:
                     reply = "deny"
-                    console.print(f"[#E5C07B]⚠ Refusé ({what}) : relancez avec --yes pour autoriser les actions.[/]")
+                    console.print(f"[#E5C07B]Refusé ({what}) : relancez avec --yes pour autoriser les actions.[/]")
                 if reply in ("reject", "deny"):
                     refused = True
                 await client.reply_permission(req_id, reply)

@@ -1,4 +1,4 @@
-# 🔥 Phanos
+# Phanos
 
 Phanos est un agent de développement IA qui tourne dans le terminal. Il lit le code, le modifie,
 lance des commandes, gère une liste de tâches et vous rend la main, en s'appuyant sur les modèles
@@ -6,6 +6,18 @@ de votre choix (Groq, OpenRouter, OpenAI, Ollama, ou toute API compatible OpenAI
 
 Le moteur agentique est écrit en Python et n'a aucune dépendance à un serveur externe : une seule
 commande, `phanos`, et un phénix animé pour vous tenir compagnie.
+
+## Commandes personnalisées
+
+Un fichier `.phanos/commands/test.md` (ou `.claude/commands/`, `.opencode/command/`, `~/.config/phanos/commands/`)
+devient la commande `/test`. `$ARGUMENTS` reçoit le texte tapé après la commande :
+
+```markdown
+---
+description: Lancer les tests et corriger
+---
+Lance les tests de $ARGUMENTS et corrige les échecs.
+```
 
 ## Installation
 

@@ -222,7 +222,7 @@ async def serve(project_dir: str, host: str, port: int, token: str | None) -> No
     await app.engine.ensure_server()
     await app.catalog.refresh(app.engine)
     server = await asyncio.start_server(app.handle, host, port)
-    print(f"🔥 Phanos {__version__} — API sur http://{host}:{port}  (projet {app.engine.project_dir})")
+    print(f"Phanos {__version__} — API sur http://{host}:{port}  (projet {app.engine.project_dir})")
     print("   Jeton requis." if token else "   Accès local sans jeton. Ctrl+C pour arrêter.")
     async with server:
         await server.serve_forever()

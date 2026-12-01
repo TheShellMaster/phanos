@@ -2,6 +2,13 @@
 
 ## Non publié
 
+### Ajouté
+- Menu des commandes à la frappe de `/` : descriptions, ↑↓, Tab complète, Entrée exécute la commande surlignée, Échap ferme.
+- Commandes personnalisées : fichiers Markdown de `.phanos/commands/`, `.claude/commands/`, `.opencode/command/`
+  ou `~/.config/phanos/commands/` (`description:` en en-tête, `$ARGUMENTS`, `$1`…, sous-dossiers en `/dossier:nom`).
+- `/usage`, `/cost`, `/context`, `/permissions`, `/config`, `/review`, `/memory`, `/doctor`.
+- Interface sans emojis : symboles monochromes uniquement.
+
 ### Corrigé
 - Les fichiers joints avec `@` comptent comme lus : l'agent peut les modifier directement.
 - Titre de session sans le contenu des pièces jointes ; chemins affichés relatifs au projet.
@@ -30,6 +37,7 @@
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence. `phanos doctor` la signale aussi (code de sortie 1).
 - Permissions : `"Deny"` / `"DENY"` sont reconnus ; une valeur inconnue vaut `ask`.
 - `webfetch` : « Toujours » n'autorise que le site concerné, plus tout le réseau.
+- Interface : menu des commandes à la frappe de `/` (descriptions, ↑↓, Tab pour compléter, Entrée exécute la commande surlignée, Échap ferme) ; nouvelles commandes `/usage`, `/cost`, `/context`, `/permissions`, `/config`.
 - Interface : une demande tapée avant la fin de la découverte des providers est mise en attente puis envoyée (elle restait bloquée sur « Igniting… »).
 - awk/sed dans un enchaînement `|` autorisés quand le programme ne fait que transformer le texte (ni `system`, `getline`, `ENVIRON`, redirection, `sed -i`, `w`/`e`, `awk -f`) ; instantanés conservés pour un disque débranché.
 - Mode `-p` sans terminal : une action refusée renvoie au modèle une explication et il peut retenter avec des commandes simples ; `;`, `2>/dev/null`, `2>&1`, `--no-pager` et `echo` seul acceptés dans les chaînes sûres.

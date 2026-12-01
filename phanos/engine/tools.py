@@ -719,7 +719,7 @@ async def _todowrite(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     ctx.todos[:] = clean
     remaining = sum(1 for t in clean if t["status"] not in ("completed", "cancelled"))
     marks = {"completed": "☒", "in_progress": "◐", "cancelled": "⊘"}
-    out = "\n".join(f"{marks.get(t['status'], '☐')} {t['content']}" for t in clean)
+    out = "\n".join(f"{marks.get(t['status'], '○')} {t['content']}" for t in clean)
     return ToolResult(out or "(liste vide)", title=f"{remaining} tâche(s) restante(s)", metadata={"todos": clean})
 
 

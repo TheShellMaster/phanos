@@ -182,3 +182,11 @@ ModelSelectModal, ProviderManagerModal, PermissionModal, ActionMenuModal, Sessio
 
 #action-list, #session-list { height: auto; max-height: 20; margin-top: 1; }
 .user-msg:hover, .assistant-msg:hover { background: #1E1A16; }
+
+#slash-menu {
+    height: auto;
+    max-height: 10;
+    padding: 0 1 0 3;
+    background: #1D1B18;
+    border-top: solid #3A342C;
+}

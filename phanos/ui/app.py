@@ -9,6 +9,7 @@ Combines:
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Any
 
@@ -52,13 +53,65 @@ SLASH_COMMANDS = [
     "/compact",
     "/editor",
     "/init",
+    "/memory",
+    "/review",
+    "/doctor",
     "/details",
     "/status",
+    "/usage",
+    "/cost",
+    "/context",
+    "/permissions",
+    "/config",
     "/mcp",
     "/exit",
     "/quit",
 ]
 
+SLASH_HELP = {
+    "/help": "Afficher l'aide",
+    "/model": "Choisir le modèle",
+    "/models": "Lister les modèles",
+    "/free": "Modèles gratuits",
+    "/agent": "Basculer build ⇄ plan",
+    "/todo": "Voir la liste de tâches",
+    "/provider": "Ajouter une clé API",
+    "/connect": "Connecter un provider",
+    "/new": "Nouvelle session",
+    "/clear": "Effacer et repartir à zéro",
+    "/sessions": "Lister les sessions",
+    "/resume": "Reprendre une session",
+    "/rename": "Renommer la session",
+    "/fork": "Dupliquer la session",
+    "/undo": "Annuler le dernier échange",
+    "/redo": "Rétablir",
+    "/copy": "Copier la dernière réponse",
+    "/export": "Exporter la conversation",
+    "/compact": "Résumer pour libérer du contexte",
+    "/editor": "Écrire dans l'éditeur externe",
+    "/init": "Générer AGENTS.md",
+    "/memory": "Ouvrir AGENTS.md, ou y ajouter une consigne",
+    "/review": "Relire les modifications non commitées",
+    "/doctor": "Diagnostiquer l'installation",
+    "/details": "Détails des outils",
+    "/status": "État du moteur",
+    "/usage": "Tokens, coût et contexte de la session",
+    "/cost": "Coût de la session",
+    "/context": "Remplissage du contexte",
+    "/permissions": "Règles d'autorisation actives",
+    "/config": "Fichiers de configuration",
+    "/mcp": "Serveurs MCP",
+    "/exit": "Quitter",
+    "/quit": "Quitter",
+}
+
+
+REVIEW_PROMPT = (
+    "Fais une revue de code des modifications en cours : lance `git status` et `git diff` (et `git diff --staged`). "
+    "Cherche les bogues réels, les cas limites oubliés, les problèmes de sécurité et les tests manquants. "
+    "Classe les constats du plus grave au moins grave avec fichier:ligne, et ne modifie aucun fichier. "
+    "S'il n'y a rien à signaler, dis-le simplement."
+)
 
 INIT_PROMPT = (
     "Analyse ce dépôt (structure, langages, commandes de build/test/lint, conventions de code) puis crée "
@@ -172,7 +225,7 @@ class ReasoningWidget(Static):
         if len(cleaned) > 160:
             cleaned = "…" + cleaned[-157:]
         line = Text()
-        line.append("  💭 ", style="#8E8474")
+        line.append("  ", style="#8E8474")
         line.append(cleaned, style="italic #8E8474")
         self.update(line)
 
@@ -239,6 +292,7 @@ class PhanosApp(App[None]):
             yield PhanosBanner(animate=self._animate_phoenix, id="phanos-banner")
         yield ClaudeStarSpinner(id="claude-spinner")
         with Vertical(id="bottom-bar"):
+            yield Static("", id="slash-menu")
             with Horizontal(id="prompt-container"):
                 yield Static("❯ ", id="prompt-prefix")
                 yield Input(
@@ -248,7 +302,85 @@ class PhanosApp(App[None]):
                 )
             yield Static("", id="status-footer")
 
+    # --- Menu des commandes / -------------------------------------------------
+    def _all_commands(self) -> list[str]:
+        custom = [c for c in sorted(self._custom_commands) if c not in SLASH_COMMANDS]
+        return SLASH_COMMANDS + custom
+
+    def _command_help(self, cmd: str) -> str:
+        if cmd in SLASH_HELP:
+            return SLASH_HELP[cmd]
+        custom = self._custom_commands.get(cmd)
+        return f"{custom.description} (personnalisée)" if custom else ""
+
+    def _slash_matches(self) -> list[str]:
+        value = self.query_one("#prompt-input", Input).value
+        if not value.startswith("/") or " " in value:
+            return []
+        return [c for c in self._all_commands() if c.startswith(value)]
+
+    def _render_slash_menu(self) -> None:
+        menu = self.query_one("#slash-menu", Static)
+        matches = self._slash_matches()
+        if not matches:
+            menu.display = False
+            return
+        self._slash_index = max(0, min(self._slash_index, len(matches) - 1))
+        start = max(0, min(self._slash_index - 4, len(matches) - 10))
+        txt = Text()
+        for i, cmd in enumerate(matches[start : start + 10], start):
+            sel = i == self._slash_index
+            txt.append(
+                ("❯ " if sel else "  ") + cmd.ljust(max(12, len(cmd) + 2)), style="bold #FFC247" if sel else "#F4ECE1"
+            )
+            txt.append(self._command_help(cmd) + "\n", style="#F4ECE1" if sel else "#8E8474")
+        txt.rstrip()
+        menu.update(txt)
+        menu.display = True
+
+    def _slash_menu_open(self) -> bool:
+        return bool(self.query_one("#slash-menu", Static).display) and bool(self._slash_matches())
+
+    def _slash_pick(self) -> str | None:
+        matches = self._slash_matches()
+        return matches[self._slash_index] if matches else None
+
+    @on(Input.Changed, "#prompt-input")
+    def _on_prompt_changed(self, event: Input.Changed) -> None:
+        self._slash_index = 0
+        if event.value == "/":
+            self._reload_custom_commands()
+        self._render_slash_menu()
+
+    def _reload_custom_commands(self) -> None:
+        from phanos.engine.commands import load_commands
+
+        self._custom_commands = load_commands(self.project_root)
+
+    def on_key(self, event: Any) -> None:
+        if not self._slash_menu_open():
+            return
+        if event.key in ("up", "down"):
+            n = len(self._slash_matches())
+            self._slash_index = (self._slash_index + (1 if event.key == "down" else -1)) % n
+            self._render_slash_menu()
+            event.stop()
+            event.prevent_default()
+
+    def _complete_slash(self) -> bool:
+        pick = self._slash_pick() if self._slash_menu_open() else None
+        if pick is None:
+            return False
+        inp = self.query_one("#prompt-input", Input)
+        inp.value = pick + " "
+        inp.cursor_position = len(inp.value)
+        self.query_one("#slash-menu", Static).display = False
+        return True
+
     async def on_mount(self) -> None:
+        self._slash_index = 0
+        self._reload_custom_commands()
+        self.query_one("#slash-menu", Static).display = False
         self._backend_ready = False
         self._early_prompts: list[str] = []
         self.query_one("#prompt-input", Input).focus()
@@ -279,7 +411,7 @@ class PhanosApp(App[None]):
             if self._requested_model and self.catalog.find_model(self._requested_model) is None:
                 if "/" not in self._requested_model:
                     model_warning = (
-                        f"⚠ Modèle « {self._requested_model} » introuvable : {self.current_model.full_id} utilisé."
+                        f"Modèle « {self._requested_model} » introuvable : {self.current_model.full_id} utilisé."
                     )
             elif (
                 not self._requested_model
@@ -287,7 +419,7 @@ class PhanosApp(App[None]):
                 and self.catalog.preferred
                 and self.catalog.find_model(self.catalog.preferred) is None
             ):
-                model_warning = f"⚠ Modèle configuré « {self.catalog.preferred} » indisponible : {self.current_model.full_id} utilisé."
+                model_warning = f"Modèle configuré « {self.catalog.preferred} » indisponible : {self.current_model.full_id} utilisé."
 
             if self._requested_session_id:
                 self.session_id = self._requested_session_id
@@ -313,12 +445,12 @@ class PhanosApp(App[None]):
                 self._append_system_notice(model_warning)
             if not self.catalog.providers:
                 self._append_system_notice(
-                    "⚠ Aucun provider détecté. Ajoutez une clé (OPENROUTER_API_KEY, GROQ_API_KEY…) dans ~/.env "
+                    "Aucun provider détecté. Ajoutez une clé (OPENROUTER_API_KEY, GROQ_API_KEY…) dans ~/.env "
                     "ou tapez /provider.",
                     is_error=True,
                 )
         except Exception as exc:
-            self._append_system_notice(f"⚠ Erreur d'initialisation du moteur : {exc}", is_error=True)
+            self._append_system_notice(f"Erreur d'initialisation du moteur : {exc}", is_error=True)
             if self._early_prompts:
                 self._early_prompts.clear()
                 self._set_busy_state(False)
@@ -338,7 +470,7 @@ class PhanosApp(App[None]):
     def _update_footer(self, extra: str = "") -> None:
         footer = self.query_one("#status-footer", Static)
         txt = Text()
-        txt.append(" 🔥 Phanos ", style="bold #FFC247")
+        txt.append(" Phanos ", style="bold #FFC247")
         txt.append(f"│ {self.current_model.full_id} ", style="#F4ECE1")
         if self.current_model.is_promo_free:
             txt.append("(gratuit) ", style="bold #7EC699")
@@ -381,7 +513,11 @@ class PhanosApp(App[None]):
     @on(Input.Submitted, "#prompt-input")
     async def _on_prompt_submitted(self, event: Input.Submitted) -> None:
         raw = event.value.strip()
+        # Entrée sur un début de commande : exécute celle surlignée dans le menu.
+        if raw.startswith("/") and " " not in raw and raw not in self._all_commands():
+            raw = self._slash_pick() or raw
         event.input.value = ""
+        self.query_one("#slash-menu", Static).display = False
         if not raw:
             return
 
@@ -414,7 +550,7 @@ class PhanosApp(App[None]):
                     continue
                 attached.append(f'<fichier chemin="{rel}">\n{body}\n</fichier>')
         if attached:
-            self._append_system_notice(f"📎 {len(attached)} élément(s) joint(s)")
+            self._append_system_notice(f"{len(attached)} élément(s) joint(s)")
             return text + "\n\n" + "\n\n".join(attached)
         return text
 
@@ -505,7 +641,7 @@ class PhanosApp(App[None]):
                     self._append_system_notice(f"✦ Modèle actif changé vers : {self.current_model.full_id}")
                 else:
                     self._append_system_notice(
-                        f"⚠ Modèle '{arg}' introuvable. Utilisez `/model` pour ouvrir le sélecteur.",
+                        f"Modèle '{arg}' introuvable. Utilisez `/model` pour ouvrir le sélecteur.",
                         is_error=True,
                     )
             else:
@@ -543,7 +679,7 @@ class PhanosApp(App[None]):
             provs = ", ".join(sorted(self.catalog.providers.keys()))
             free_models = [m.full_id for m in self.catalog.list_models(promo_only=True)]
             self._append_system_notice(
-                f"🔥 Statut Phanos CLI\n"
+                f"Statut Phanos CLI\n"
                 f"  • Session active   : {self.session_id}\n"
                 f"  • Modèle actif     : {self.current_model.full_id} ({self.current_model.badge})\n"
                 f"  • Providers actifs : {provs}\n"
@@ -582,6 +718,26 @@ class PhanosApp(App[None]):
         if cmd == "/export":
             self._export(arg)
             return
+        if cmd in ("/usage", "/cost", "/context"):
+            self._append_system_notice(self._usage_report(cmd))
+            return
+        if cmd == "/permissions":
+            self._append_system_notice(self._permissions_report())
+            return
+        if cmd == "/config":
+            from phanos.engine.config import config_dir
+
+            user = config_dir() / "config.json"
+            proj = self.project_root / ".phanos" / "config.json"
+            self._append_system_notice(
+                "Configuration\n"
+                f"  • Utilisateur : {user} ({'présent' if user.exists() else 'absent'})\n"
+                f"  • Projet      : {proj} ({'présent' if proj.exists() else 'absent'}, ne peut que durcir)\n"
+                f"  • Clés API    : ~/.env ou /provider\n"
+                f"  • Instructions: AGENTS.md du projet (/init pour le créer)\n"
+                "  Champs utiles : model, permission{bash,edit,…}, mcp, provider"
+            )
+            return
         if cmd == "/compact":
             await self._compact()
             return
@@ -594,10 +750,23 @@ class PhanosApp(App[None]):
         if cmd == "/init":
             await self.submit_user_prompt(INIT_PROMPT)
             return
+        if cmd == "/review":
+            await self.submit_user_prompt(REVIEW_PROMPT + (f"\n\nPoints à regarder en priorité : {arg}" if arg else ""))
+            return
+        if cmd == "/memory":
+            self._memory(arg)
+            return
+        if cmd == "/doctor":
+            self._append_system_notice(await self._doctor_report())
+            return
+        custom = self._custom_commands.get(parts[0])
+        if custom is not None:
+            await self.submit_user_prompt(self._expand_mentions(custom.render(arg)))
+            return
 
         if cmd == "/help":
             self._append_system_notice(
-                "🔥 Commandes Phanos CLI :\n"
+                "Commandes Phanos CLI :\n"
                 "  • /model [id]   : Choisir parmi tous les modèles découverts\n"
                 "  • /free         : Afficher uniquement les modèles gratuits\n"
                 "  • /agent [nom]  : Basculer entre build (modifie) et plan (lecture seule) · [tab]\n"
@@ -616,6 +785,11 @@ class PhanosApp(App[None]):
                 "  • /details      : Déplier les sorties d'outils · [ctrl+o]\n"
                 "  • Clic sur un message : copier, modifier, revenir à ce point, bifurquer\n"
                 "  • /status, /mcp : Afficher l'état du moteur, des providers et des MCP\n"
+                "  • /review       : Relire les modifications non commitées\n"
+                "  • /memory [txt] : Ouvrir AGENTS.md ou y ajouter une consigne\n"
+                "  • /doctor       : Diagnostiquer l'installation\n"
+                "  • /usage, /cost, /context : Tokens, coût et remplissage du contexte\n"
+                "  • /permissions, /config : Règles d'autorisation et fichiers de configuration\n"
                 "  • /exit, /quit  : Fermer Phanos CLI\n"
                 "  • !commande     : Exécuter une commande shell (ex. !git status)\n"
                 "  • @chemin       : Joindre un fichier ou un dossier à la demande\n"
@@ -629,7 +803,7 @@ class PhanosApp(App[None]):
             return
 
         self._append_system_notice(
-            f"⚠ Commande inconnue : {cmd}. Tapez /help pour voir les commandes disponibles.",
+            f"Commande inconnue : {cmd}. Tapez /help pour voir les commandes disponibles.",
             is_error=True,
         )
 
@@ -643,7 +817,7 @@ class PhanosApp(App[None]):
         except Exception:
             return
         if msg:
-            self._append_system_notice(f"⬆ {msg}")
+            self._append_system_notice(f"{msg}")
 
     def action_toggle_sidebar(self) -> None:
         sb = self.query_one("#sidebar", Sidebar)
@@ -654,6 +828,103 @@ class PhanosApp(App[None]):
     def on_resize(self, event: Any) -> None:
         sb = self.query_one("#sidebar", Sidebar)
         sb.set_class(event.size.width < 110 or not getattr(self, "_sidebar_pref", True), "-hidden")
+
+    def _memory(self, arg: str) -> None:
+        """/memory : ouvre AGENTS.md du projet ; /memory <texte> y ajoute une consigne."""
+        path = self.project_root / "AGENTS.md"
+        if arg:
+            existing = path.read_text(encoding="utf-8") if path.exists() else "# AGENTS.md\n"
+            sep = "" if existing.endswith("\n") else "\n"
+            path.write_text(f"{existing}{sep}- {arg}\n", encoding="utf-8")
+            self._append_system_notice(f"✓ Consigne ajoutée à {path.name} : {arg}")
+            return
+        import os
+        import shlex
+        import subprocess
+
+        if not path.exists():
+            path.write_text("# AGENTS.md\n\n", encoding="utf-8")
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"
+        with self.suspend():
+            subprocess.run([*shlex.split(editor), str(path)], check=False)
+        self._append_system_notice(f"✓ {path} enregistré : il sera lu au prochain message.")
+
+    async def _doctor_report(self) -> str:
+        import shutil
+        import sys
+
+        from phanos import __version__
+        from phanos.engine.config import config_dir
+
+        def row(ok: bool, label: str, detail: str) -> str:
+            return f"  {'✓' if ok else '✗'} {label:<22} {detail}"
+
+        lines = [f"Diagnostic Phanos {__version__}"]
+        lines.append(row(sys.version_info >= (3, 11), "Python", sys.version.split()[0]))
+        provs = sorted(self.catalog.providers)
+        lines.append(row(bool(provs), "Providers", ", ".join(provs) or "aucune clé : ~/.env ou /provider"))
+        lines.append(row(self.current_model.provider_id != "aucun", "Modèle", self.current_model.full_id))
+        for tool, why in (("git", "instantanés, /undo"), ("rg", "recherche rapide (grep sinon)")):
+            lines.append(row(shutil.which(tool) is not None, tool, why if shutil.which(tool) else f"absent ({why})"))
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"
+        lines.append(row(shutil.which(editor.split()[0]) is not None, "Éditeur", editor))
+        cfg = config_dir() / "config.json"
+        try:
+            import json
+
+            ok_cfg = not cfg.exists() or isinstance(json.loads(cfg.read_text(encoding="utf-8")), dict)
+        except ValueError:
+            ok_cfg = False
+        lines.append(row(ok_cfg, "config.json", str(cfg) if cfg.exists() else "absent (valeurs par défaut)"))
+        agents = self.project_root / "AGENTS.md"
+        lines.append(row(agents.exists(), "AGENTS.md", "présent" if agents.exists() else "absent : /init le génère"))
+        try:
+            mcp = await self.client.get_mcp_status()
+        except Exception as exc:  # noqa: BLE001
+            mcp = {"erreur": str(exc)}
+        lines.append(row(True, "Serveurs MCP", ", ".join(f"{k} ({v})" for k, v in mcp.items()) or "aucun configuré"))
+        n = len(self._custom_commands)
+        lines.append(row(True, "Commandes perso", f"{n} trouvée(s)" if n else "aucune (.phanos/commands/*.md)"))
+        return "\n".join(lines)
+
+    def _usage_report(self, cmd: str) -> str:
+        if not self.session_id:
+            return "Aucune session active."
+        info = self.client.session_info(self.session_id)
+        usage = info.get("usage") or {}
+        m = self.current_model
+        mi = self.client.registry.find(m.effective_backend_provider_id, m.model_id)
+        limit = mi.context if mi else 128_000
+        ctx = int(usage.get("context") or 0)
+        pct = min(100, round(100 * ctx / limit)) if limit else 0
+        bar = "█" * (pct // 5) + "░" * (20 - pct // 5)
+        cost = float(usage.get("cost") or 0)
+        lines = [f"{'Contexte' if cmd == '/context' else 'Consommation'} — {m.full_id}"]
+        lines.append(f"  Contexte : {bar} {pct}%  ({ctx:,} / {limit:,} tokens)".replace(",", " "))
+        if cmd != "/context":
+            lines.append(f"  Entrée   : {int(usage.get('input', 0)):,} tokens".replace(",", " "))
+            lines.append(f"  Sortie   : {int(usage.get('output', 0)):,} tokens".replace(",", " "))
+            lines.append(f"  Coût     : {'gratuit' if not cost else f'{cost:.4f} $'}")
+            lines.append(f"  Échanges : {info.get('turns', 0)} · messages : {info.get('messages', 0)}")
+        if pct >= 60:
+            lines.append("  Attention : contexte chargé : /compact résume l'historique et libère de la place.")
+        return "\n".join(lines)
+
+    def _permissions_report(self) -> str:
+        from phanos.engine.permission import PermissionPolicy
+
+        pol = PermissionPolicy(self.client.config.permission_rules(), self._agent_name())
+        icon = {"allow": "✓", "ask": "?", "deny": "✗"}
+        lines = [f"Permissions (agent {self._agent_name()})"]
+        for perm, table in pol.rules.items():
+            default = table.get("*", "ask")
+            extra = sum(1 for k in table if k != "*")
+            lines.append(
+                f"  {icon.get(default, '?')} {perm:<12} défaut {default}" + (f" · {extra} règles" if extra else "")
+            )
+        lines.append("  Lecture système (df, free, ps, ls…) et filtres | sort/head/awk sûrs : autorisés.")
+        lines.append("  Modifier : clé « permission » de ~/.config/phanos/config.json (/config).")
+        return "\n".join(lines)
 
     def refresh_sidebar(self) -> None:
         if not self.session_id:
@@ -726,7 +997,7 @@ class PhanosApp(App[None]):
                     self._append_system_notice("Impossible de supprimer la session ouverte.", is_error=True)
                     return
                 self.client.delete_session(sid)
-                self._append_system_notice("🗑 Session supprimée.")
+                self._append_system_notice("Session supprimée.")
                 await self.action_open_sessions()
                 return
             if self.is_busy:
@@ -939,11 +1210,14 @@ class PhanosApp(App[None]):
 
     async def action_interrupt_generation(self) -> None:
         """Interrupt active generation when `esc` is pressed."""
+        if self._slash_menu_open():
+            self.query_one("#slash-menu", Static).display = False
+            return
         if self.is_busy and self.session_id:
             await self.client.abort_session(self.session_id)
             self._set_busy_state(False)
             self._set_activity("idle")
-            self._append_system_notice("⏹ Exécution interrompue par l'utilisateur (esc).")
+            self._append_system_notice("Exécution interrompue par l'utilisateur (esc).")
 
     def action_toggle_tool_details(self) -> None:
         """Toggle collapsed/expanded output on all Claude Code tool widgets (`ctrl+o`)."""
@@ -1036,7 +1310,7 @@ class PhanosApp(App[None]):
 
             elif etype == "session.notice":
                 if props.get("sessionID") == self.session_id:
-                    self._append_system_notice(f"⚠ {props.get('message', '')}")
+                    self._append_system_notice(f"{props.get('message', '')}")
 
             elif etype in ("session.usage", "session.files"):
                 if props.get("sessionID") == self.session_id:
@@ -1137,6 +1411,8 @@ class PhanosApp(App[None]):
         return self.client._session(self.session_id).agent
 
     def action_toggle_agent(self) -> None:
+        if self._complete_slash():
+            return
         if not self.session_id or self.is_busy:
             return
         nxt = "plan" if self._agent_name() == "build" else "build"
@@ -1156,13 +1432,13 @@ class PhanosApp(App[None]):
 
     def _show_todos(self, todos: list[dict[str, Any]]) -> None:
         if not todos:
-            self._append_system_notice("☐ Aucune tâche en cours.")
+            self._append_system_notice("○ Aucune tâche en cours.")
             return
         marks = {"completed": ("☒", "#7EC699"), "in_progress": ("◐", "#FFC247"), "cancelled": ("⊘", "#5E584F")}
         txt = Text()
         txt.append("  Tâches\n", style="bold #FFC247")
         for t in todos:
-            mark, color = marks.get(str(t.get("status")), ("☐", "#CFC1AE"))
+            mark, color = marks.get(str(t.get("status")), ("○", "#CFC1AE"))
             done = t.get("status") == "completed"
             txt.append(f"  {mark} ", style=color)
             txt.append(f"{t.get('content', '')}\n", style="strike #8E8474" if done else "#F4ECE1")
