@@ -28,6 +28,7 @@
 - Sécurité : `git branch -D`, `rg --pre`, `--output` et `tree -o` ne sont plus autorisés sans demander. `echo $VARIABLE` non plus (fuite de clés).
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence. `phanos doctor` la signale aussi (code de sortie 1).
 - Permissions : `"Deny"` / `"DENY"` sont reconnus ; une valeur inconnue vaut `ask`.
+- `webfetch` : « Toujours » n'autorise que le site concerné, plus tout le réseau.
 - `phanos` et `phanos -p` : avertissement si le modèle demandé (`-m`) ou configuré est introuvable, au lieu d'en changer en silence.
 - Sécurité : lire, chercher ou lister hors du dossier du projet demande une autorisation (`external_directory`) ; `env` (qui affiche les clés d'API) n'est plus autorisé sans demande.
 - Sécurité : une commande autorisée d'office (`cat`, `ls`, `git status`…) ne couvre plus une commande chaînée (`;`, `&&`, `|`, `$(…)`), redirigée, destructrice (`find -delete`) ou visant un chemin hors du projet : elle est demandée. « Toujours » sur un dossier externe n'autorise plus tous les autres.

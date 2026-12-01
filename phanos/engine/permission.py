@@ -139,6 +139,13 @@ class PermissionPolicy:
         if permission == "bash":
             head = " ".join(pattern.split()[:2])
             pattern = f"{head}*"
+        elif permission == "webfetch":
+            # « Toujours » vaut pour ce site seulement, pas pour tout le réseau
+            # (adresses locales, métadonnées cloud…).
+            from urllib.parse import urlsplit
+
+            parts = urlsplit(pattern)
+            pattern = f"{parts.scheme}://{parts.netloc}/*" if parts.netloc else pattern
         elif permission != "external_directory":
             pattern = "*"
         self.session_allow.setdefault(permission, set()).add(pattern)

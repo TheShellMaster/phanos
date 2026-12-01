@@ -335,3 +335,12 @@ def test_numeric_args_are_validated(isolated_dirs):
     with pytest.raises(T.ToolError, match="nombre entier"):
         run(T._bash({"command": "echo x", "timeout": "abc"}, c))
     assert run(T._bash({"command": "echo x", "timeout": -5}, c)).output.strip() == "x"
+
+
+def test_webfetch_always_is_per_site():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    pol.remember("webfetch", "https://docs.python.org/3/library/os.html")
+    assert pol.evaluate("webfetch", "https://docs.python.org/3/tutorial/") == "allow"
+    assert pol.evaluate("webfetch", "http://localhost:8080/admin") == "ask"
