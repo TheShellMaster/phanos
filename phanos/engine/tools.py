@@ -9,6 +9,7 @@ existants pour que les modèles les utilisent sans friction.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import difflib
 import fnmatch
 import html
@@ -166,17 +167,33 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         start_new_session=True,
         env={**os.environ, "PHANOS": "1", "GIT_PAGER": "cat", "PAGER": "cat"},
     )
-    chunks: list[str] = []
+    # Mémoire bornée : on garde le début et la fin, le milieu est seulement compté
+    # (une commande bavarde comme `yes` ne doit pas saturer la RAM).
+    half = MAX_OUTPUT_CHARS // 2
+    head, tail, dropped = "", "", 0
     pos = 0
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def collected() -> str:
+        if not dropped:
+            return head + tail
+        return f"{head}\n\n… [{dropped} caractères tronqués] …\n\n{tail}"
 
     def drain() -> None:
-        nonlocal pos
+        nonlocal pos, head, tail, dropped
         sink.seek(pos)
-        data = sink.read()
+        data = sink.read(4_000_000)
         if data:
             pos += len(data)
-            chunks.append(data.decode("utf-8", "replace"))
-            ctx.update({"output": _truncate("".join(chunks), 8000)})
+            text = decoder.decode(data)
+            if len(head) < half:
+                take = half - len(head)
+                head, text = head + text[:take], text[take:]
+            tail += text
+            if len(tail) > half:
+                dropped += len(tail) - half
+                tail = tail[-half:]
+            ctx.update({"output": _truncate(collected(), 8000)})
 
     async def pump() -> None:
         while proc.returncode is None:
@@ -202,7 +219,7 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     code = await proc.wait()
     drain()
     sink.close()
-    out = _truncate("".join(chunks)).rstrip() + note
+    out = collected().rstrip() + note
     if code not in (0, None) and not note:
         out += f"\n[code de sortie {code}]"
     return ToolResult(

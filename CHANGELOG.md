@@ -30,6 +30,7 @@
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence. `phanos doctor` la signale aussi (code de sortie 1).
 - Permissions : `"Deny"` / `"DENY"` sont reconnus ; une valeur inconnue vaut `ask`.
 - `webfetch` : « Toujours » n'autorise que le site concerné, plus tout le réseau.
+- `bash` : la sortie gardée en mémoire est bornée (début + fin), une commande très bavarde ne sature plus la RAM.
 - Sécurité : écrire hors du dossier du projet (`write`, `edit`, `multiedit`) demande l'accord `external_directory`, même si `edit` est en `allow`.
 - Sécurité : un identifiant de session (`-s`, API) ne peut plus contenir `../` pour lire ou écrire hors du dossier des sessions.
 - Sécurité : `phanos serve` refuse les requêtes venant d'un navigateur (en-tête `Origin`) et, sans jeton, tout `Host` non local (protection CSRF et DNS rebinding).

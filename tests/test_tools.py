@@ -382,3 +382,9 @@ def test_write_outside_project_asks_even_if_edit_allowed(isolated_dirs, tmp_path
     outside = tmp_path_factory.mktemp("dehors") / "x.txt"
     run(T._write({"filePath": str(outside), "content": "x"}, c))
     assert "external_directory" in asked
+
+
+def test_bash_huge_output_is_bounded(isolated_dirs):
+    out = run(T._bash({"command": "head -c 3000000 /dev/zero | tr '\\\\0' a", "description": "x"}, ctx(isolated_dirs)))
+    text = out.output if hasattr(out, "output") else str(out)
+    assert "caractères tronqués" in text and len(text) < 40_000
