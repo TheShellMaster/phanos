@@ -13,6 +13,8 @@ from rich.text import Text
 
 from phanos import __version__
 from phanos.cli import SUBCOMMANDS_HELP
+from phanos.cli import FrenchParser as _Parser
+from phanos.cli import HelpFormatter as _HelpFormatter
 from phanos.core.providers import ModelEntry, ProviderCatalog
 from phanos.engine import PhanosEngine
 from phanos.ui.widgets.claude_tools.tool_call_widget import (
@@ -21,27 +23,6 @@ from phanos.ui.widgets.claude_tools.tool_call_widget import (
     format_tool_header,
 )
 from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS, render_frame
-
-
-class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
-    def add_usage(self, usage, actions, groups, prefix=None):  # noqa: ANN001
-        return super().add_usage(usage, actions, groups, prefix="utilisation : ")
-
-
-class _Parser(argparse.ArgumentParser):
-    _FR = (
-        ("unrecognized arguments", "arguments inconnus"),
-        ("expected one argument", "une valeur est attendue"),
-        ("invalid choice", "choix invalide"),
-        ("choose from", "choisir parmi"),
-        ("argument ", "option "),
-    )
-
-    def error(self, message: str):  # type: ignore[override]
-        for en, fr in self._FR:
-            message = message.replace(en, fr)
-        self.print_usage(sys.stderr)
-        self.exit(2, f"phanos : erreur : {message}\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -112,8 +93,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Afficher la version et quitter",
     )
     parser.add_argument("-h", "--help", action="help", help="Afficher cette aide et quitter")
-    parser._positionals.title = "arguments"
-    parser._optionals.title = "options"
     return parser
 
 
