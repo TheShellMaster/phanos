@@ -153,7 +153,9 @@ def prune_orphans() -> int:
             )
         except OSError:
             continue
-        if work and not Path(work).exists():
+        # Disque amovible débranché : le dossier reviendra, on garde ses instantanés.
+        removable = work.startswith(("/mnt/", "/media/", "/run/media/", "/Volumes/"))
+        if work and not removable and Path(work).parent.is_dir() and not Path(work).exists():
             shutil.rmtree(d, ignore_errors=True)
             removed += 1
     return removed

@@ -78,3 +78,14 @@ def test_orphan_snapshots_are_pruned(isolated_dirs, tmp_path):
     shutil.rmtree(gone)
     assert prune_orphans() == 1
     assert not s.gitdir.exists() and kept.gitdir.exists()
+
+
+def test_prune_keeps_snapshots_of_unmounted_disks(isolated_dirs):
+    from phanos.engine.config import data_dir
+    from phanos.engine.snapshot import prune_orphans
+
+    for name, work in (("a", "/mnt/disque/projet"), ("b", "/chemin/parent/absent/projet")):
+        d = data_dir() / "snapshots" / name
+        d.mkdir(parents=True)
+        (d / "config").write_text(f"[core]\n\tworktree = {work}\n")
+    assert prune_orphans() == 0
