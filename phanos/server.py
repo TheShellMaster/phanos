@@ -69,7 +69,9 @@ class PhanosServer:
             length = int(headers.get("content-length") or 0)
             if length > MAX_BODY:
                 raise HttpError(413, "Corps de requête trop volumineux.")
-            raw = await reader.readexactly(length) if length else b""
+            if length < 0:
+                raise HttpError(400, "Content-Length invalide.")
+            raw = await asyncio.wait_for(reader.readexactly(length), timeout=30) if length else b""
             self._authorize(headers)
             url = urlsplit(target)
             body = json.loads(raw) if raw else {}
