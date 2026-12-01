@@ -220,3 +220,14 @@ def test_project_config_cannot_grant_permissions_or_providers():
     assert cfg == {"permission": {"bash": {"rm*": "deny"}, "webfetch": "ask"}, "model": "groq/x"}
     assert f({"permission": "allow"}) == {"permission": {}}
     assert f({"permission": "deny"}) == {"permission": {"*": "deny"}}
+
+
+def test_grep_relative_paths_and_regex_hint(isolated_dirs):
+    import pytest
+
+    c = ctx(isolated_dirs)
+    (isolated_dirs / "a.txt").write_text("f(x)\n")
+    assert run(T._grep({"pattern": r"f\("}, c)).output == "a.txt:1:f(x)"
+    if T.shutil.which("rg"):
+        with pytest.raises(T.ToolError, match="Expression régulière invalide"):
+            run(T._grep({"pattern": "f("}, c))

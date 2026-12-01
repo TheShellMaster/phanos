@@ -19,6 +19,7 @@
 - Outil `read` : lecture au-delà de la fin signalée (au lieu de « fichier vide ») ; `write` sur un dossier : message explicite.
 - Outil `bash` : une commande qui lance un processus en arrière-plan (`… &`) rend la main tout de suite au lieu d'attendre sa fin.
 - Outils `edit`, `multiedit`, `write` : les fichiers en fins de ligne Windows (CRLF) le restent au lieu d'être convertis en entier.
+- Outil `grep` : chemins relatifs au projet et message clair pour une expression régulière invalide.
 - Sécurité : lire, chercher ou lister hors du dossier du projet demande une autorisation (`external_directory`) ; `env` (qui affiche les clés d'API) n'est plus autorisé sans demande.
 - Sécurité : une commande autorisée d'office (`cat`, `ls`, `git status`…) ne couvre plus une commande chaînée (`;`, `&&`, `|`, `$(…)`), redirigée, destructrice (`find -delete`) ou visant un chemin hors du projet : elle est demandée. « Toujours » sur un dossier externe n'autorise plus tous les autres.
 - Sécurité : `.phanos/config.json` d'un projet ne peut plus s'accorder de permissions (`allow` ignoré) ni déclarer de `provider` (qui aurait pu détourner vos clés d'API) ; il peut toujours durcir les règles et choisir un modèle.

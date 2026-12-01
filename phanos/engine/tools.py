@@ -476,7 +476,10 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         )
         stdout, stderr = await proc.communicate()
         if proc.returncode == 2:
-            raise ToolError(stderr.decode("utf-8", "replace").strip() or "Erreur ripgrep")
+            err = stderr.decode("utf-8", "replace").strip()
+            if "regex parse error" in err:
+                err = "Expression régulière invalide (échappez les caractères spéciaux comme ( [ { avec \\) :\n" + err
+            raise ToolError(err or "Erreur ripgrep")
         lines = stdout.decode("utf-8", "replace").splitlines()
     else:
         try:
@@ -500,6 +503,9 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
             return res
 
         lines = await asyncio.to_thread(run)
+    # Chemins relatifs au projet : plus courts à lire (et moins de jetons).
+    prefix = str(Path(ctx.project_dir).resolve()) + os.sep
+    lines = [ln[len(prefix) :] if ln.startswith(prefix) else ln for ln in lines]
     total = len(lines)
     out = "\n".join(lines[:200]) or "Aucune correspondance."
     if total > 200:
