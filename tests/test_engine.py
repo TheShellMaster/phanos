@@ -107,3 +107,21 @@ def test_session_files_are_private(isolated_dirs):
     f = eng.store.root / "ses_prive.json"
     assert stat.S_IMODE(os.stat(f).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(eng.store.root).st_mode) == 0o700
+
+
+def test_snapshot_dir_is_private(isolated_dirs):
+    import os
+    import shutil
+    import stat
+
+    import pytest
+
+    from phanos.engine.snapshot import Snapshots
+
+    if not shutil.which("git"):
+        pytest.skip("git absent")
+    (isolated_dirs / "a.txt").write_text("x\n")
+    snap = Snapshots(str(isolated_dirs))
+    snap.take()
+    for d in (snap.gitdir, snap.gitdir.parent, snap.gitdir.parent.parent):
+        assert stat.S_IMODE(os.stat(d).st_mode) == 0o700, d
