@@ -568,6 +568,11 @@ async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     _require_dir(root)
     if not pattern:
         raise ToolError("Le paramètre `pattern` est requis.")
+    # Motif absolu ou en « ./ » : le rendre relatif au dossier de recherche.
+    if pattern.startswith(str(root) + os.sep):
+        pattern = pattern[len(str(root)) + 1 :]
+    while pattern.startswith("./"):
+        pattern = pattern[2:]
 
     def run() -> list[Path]:
         pat = pattern if "/" in pattern or pattern.startswith("**") else f"**/{pattern}"

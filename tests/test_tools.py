@@ -524,3 +524,10 @@ def test_grep_single_file(isolated_dirs, monkeypatch):
             monkeypatch.setattr(T.shutil, "which", lambda _: None)
         out = run(T._grep({"pattern": "def", "path": "a.py"}, ctx(isolated_dirs))).output
         assert "def f" in out
+
+
+def test_glob_dot_and_absolute_patterns(isolated_dirs):
+    (isolated_dirs / "a.py").write_text("")
+    c = ctx(isolated_dirs)
+    for pat in ("./*.py", str(isolated_dirs.resolve()) + "/*.py"):
+        assert "a.py" in run(T._glob({"pattern": pat}, c)).output
