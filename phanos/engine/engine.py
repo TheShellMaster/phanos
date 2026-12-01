@@ -826,7 +826,7 @@ class PhanosEngine:
                 self.publish("todo.updated", {"sessionID": sid, "todos": list(session.todos)})
             return result.output
         except _Rejected:
-            state.update(status="error", error="Refusé par l'utilisateur")
+            state.update(status="error", error="Action refusée")
             push()
             return None
         except (ToolError, LLMError) as exc:

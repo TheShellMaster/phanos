@@ -189,6 +189,7 @@ async def _run_single_prompt_cli(
         )
 
         failed = False
+        refused = False
         printed_tools: set[str] = set()
         text_parts: dict[str, str] = {}
         part_types: dict[str, str] = {}
@@ -271,6 +272,8 @@ async def _run_single_prompt_cli(
                 else:
                     reply = "reject"
                     console.print(f"[#E5C07B]⚠ Refusé ({what}) : relancez avec --yes pour autoriser les actions.[/]")
+                if reply == "reject":
+                    refused = True
                 await client.reply_permission(req_id, reply)
 
             elif etype == "session.status":
@@ -288,7 +291,7 @@ async def _run_single_prompt_cli(
                 console.print(Markdown(final_text))
             else:
                 console.print(final_text, markup=False, highlight=False)
-        return 1 if failed else 0
+        return 1 if failed or refused else 0
     finally:
         await client.close()
 
