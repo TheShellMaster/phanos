@@ -998,6 +998,10 @@ class PhanosApp(App[None]):
                     self._show_todos(props.get("todos") or [])
                     self.refresh_sidebar()
 
+            elif etype == "session.notice":
+                if props.get("sessionID") == self.session_id:
+                    self._append_system_notice(f"⚠ {props.get('message', '')}")
+
             elif etype in ("session.usage", "session.files"):
                 if props.get("sessionID") == self.session_id:
                     self.refresh_sidebar()

@@ -14,6 +14,7 @@ from pathlib import Path
 from phanos.engine.config import data_dir
 
 MAX_FILE_MB = 5
+MAX_NEW_FILES = 20_000  # au-delà, le dossier n'est pas un projet de code : instantanés désactivés
 
 
 class Snapshots:
@@ -22,6 +23,7 @@ class Snapshots:
         key = hashlib.sha1(str(self.work).encode()).hexdigest()[:16]
         self.gitdir = data_dir() / "snapshots" / key
         self.enabled = shutil.which("git") is not None and self.work != Path.home()
+        self.disabled_reason = "" if self.enabled else "git absent ou dossier personnel"
 
     def _git(self, *args: str, check: bool = True) -> str:
         r = subprocess.run(
@@ -50,10 +52,53 @@ class Snapshots:
             return None
         try:
             self._init()
+            if not self._guard():
+                return None
             self._git("add", "-A", ".", check=False)
             return self._git("write-tree")
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             return None
+
+    def _guard(self) -> bool:
+        """Exclut les fichiers volumineux et refuse les dossiers démesurés avant `git add`."""
+        out = subprocess.run(
+            [
+                "git",
+                f"--git-dir={self.gitdir}",
+                f"--work-tree={self.work}",
+                "ls-files",
+                "-o",
+                "--exclude-standard",
+                "-z",
+            ],
+            cwd=self.work,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        ).stdout
+        names = [n for n in out.decode("utf-8", "surrogateescape").split("\0") if n]
+        if len(names) > MAX_NEW_FILES:
+            self.enabled = False
+            self.disabled_reason = f"plus de {MAX_NEW_FILES} fichiers non suivis"
+            return False
+        limit = MAX_FILE_MB * 1024 * 1024
+        large = []
+        for n in names:
+            try:
+                if (self.work / n).stat().st_size > limit:
+                    large.append(
+                        "/" + n.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?").replace("[", "\\[")
+                    )
+            except OSError:
+                continue
+        if large:
+            excl = self.gitdir / "info" / "exclude"
+            known = set(excl.read_text(encoding="utf-8").splitlines()) if excl.exists() else set()
+            new = [x for x in large if x not in known]
+            if new:
+                with excl.open("a", encoding="utf-8") as f:
+                    f.write("\n".join(new) + "\n")
+        return True
 
     def restore(self, tree: str) -> list[str]:
         """Remet le dossier dans l'état `tree`. Renvoie la liste des fichiers changés."""

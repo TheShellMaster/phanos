@@ -21,3 +21,27 @@ def test_take_and_restore(isolated_dirs):
     assert (p / "gone.txt").exists()
     assert not (p / "new.txt").exists()
     assert changed
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git requis")
+def test_large_files_excluded_and_kept(isolated_dirs):
+    p = isolated_dirs
+    (p / "small.txt").write_text("s")
+    snap = Snapshots(str(p))
+    tree = snap.take()
+    (p / "big [1].bin").write_bytes(b"0" * (6 * 1024 * 1024))
+    tree2 = snap.take()
+    assert tree2 == tree  # le gros fichier n'entre pas dans l'instantané
+    snap.restore(tree)
+    assert (p / "big [1].bin").exists()  # et un restore ne le supprime pas
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git requis")
+def test_huge_folder_disables(isolated_dirs, monkeypatch):
+    import phanos.engine.snapshot as m
+
+    monkeypatch.setattr(m, "MAX_NEW_FILES", 5)
+    for i in range(10):
+        (isolated_dirs / f"f{i}").write_text("x")
+    snap = Snapshots(str(isolated_dirs))
+    assert snap.take() is None and not snap.enabled

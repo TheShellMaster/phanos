@@ -475,7 +475,16 @@ class PhanosEngine:
         user_id = _id("msg")
         self.publish("message.updated", {"info": {"id": user_id, "sessionID": sid, "role": "user"}})
         turn = len(self._user_positions(session))
+        was_enabled = self.snap.enabled
         tree = await asyncio.to_thread(self.snap.take)
+        if was_enabled and not self.snap.enabled:
+            self.publish(
+                "session.notice",
+                {
+                    "sessionID": sid,
+                    "message": f"Instantanés désactivés ({self.snap.disabled_reason}) : /undo ne restaurera pas les fichiers.",
+                },
+            )
         session.snapshots = (session.snapshots + [None] * turn)[:turn] + [tree]
         session.messages.append({"role": "user", "content": text})
         if session.title == "Nouvelle session":
