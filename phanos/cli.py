@@ -55,7 +55,9 @@ def _subcommand(argv: list[str]) -> int | None:
         FrenchParser(prog="phanos upgrade", description="Met à jour Phanos.").parse_args(rest)
         return lifecycle.upgrade()
     if cmd == "doctor":
-        FrenchParser(prog="phanos doctor", description="Diagnostic de l'installation et des providers.").parse_args(rest)
+        FrenchParser(prog="phanos doctor", description="Diagnostic de l'installation et des providers.").parse_args(
+            rest
+        )
         return lifecycle.doctor()
     if cmd == "uninstall":
         sp = FrenchParser(prog="phanos uninstall", description="Désinstalle Phanos.")

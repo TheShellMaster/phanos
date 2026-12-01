@@ -40,3 +40,19 @@ def test_prompt_mode_accepts_continue_and_session():
 
     params = inspect.signature(_cli._run_single_prompt_cli).parameters
     assert "continue_last" in params and "session_id" in params
+
+
+def test_subcommand_help_does_not_run(monkeypatch, capsys):
+    import pytest
+
+    from phanos import cli, lifecycle
+
+    called = []
+    monkeypatch.setattr(lifecycle, "upgrade", lambda: called.append("upgrade") or 0)
+    monkeypatch.setattr(lifecycle, "doctor", lambda: called.append("doctor") or 0)
+    for cmd in ("upgrade", "doctor"):
+        with pytest.raises(SystemExit) as e:
+            cli._subcommand([cmd, "--help"])
+        assert e.value.code == 0
+    assert called == []
+    assert "utilisation : phanos doctor" in capsys.readouterr().out
