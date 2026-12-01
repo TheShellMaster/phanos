@@ -159,3 +159,15 @@ def test_corrupt_state_file_falls_back_to_config(isolated_dirs):
     (data_dir() / "state.json").write_text("[]")
     (config_dir() / "config.json").write_text('{"model": "groq/x"}')
     assert PhanosEngine(str(isolated_dirs)).last_model() == "groq/x"
+
+
+def test_session_ids_cannot_escape_store(isolated_dirs):
+    import pytest
+
+    from phanos.engine.engine import SessionStore
+
+    store = SessionStore()
+    assert store.load("../../etc/x") is None
+    with pytest.raises(ValueError):
+        store.path("../evil")
+    assert store.path("ses_abc-1").name == "ses_abc-1.json"

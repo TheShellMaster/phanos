@@ -111,6 +111,12 @@ class SessionStore:
     def __init__(self) -> None:
         self.root = data_dir() / "sessions"
 
+    def path(self, sid: str) -> Path:
+        # Identifiant venant de l'utilisateur (`-s`, API) : jamais de `../` ni de `/`.
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", sid):
+            raise ValueError(f"Identifiant de session invalide : {sid!r}")
+        return self.root / f"{sid}.json"
+
     def save(self, s: Session) -> None:
         s.updated = time.time()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -118,15 +124,15 @@ class SessionStore:
         for d in (self.root.parent, self.root):
             with contextlib.suppress(OSError):
                 os.chmod(d, 0o700)
-        tmp = self.root / f"{s.id}.json.tmp"
+        tmp = self.path(s.id).with_suffix(".json.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(s.to_json(), ensure_ascii=False))
-        tmp.replace(self.root / f"{s.id}.json")
+        tmp.replace(self.path(s.id))
 
     def load(self, sid: str) -> Session | None:
         try:
-            return Session.from_json(json.loads((self.root / f"{sid}.json").read_text(encoding="utf-8")))
+            return Session.from_json(json.loads(self.path(sid).read_text(encoding="utf-8")))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
 
@@ -362,7 +368,7 @@ class PhanosEngine:
 
     def delete_session(self, session_id: str) -> None:
         self.sessions.pop(session_id, None)
-        (self.store.root / f"{session_id}.json").unlink(missing_ok=True)
+        self.store.path(session_id).unlink(missing_ok=True)
 
     async def compact_now(self, session_id: str, provider_id: str, model_id: str) -> bool:
         if self.is_running(session_id):
