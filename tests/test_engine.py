@@ -242,7 +242,7 @@ def test_no_pager_and_bare_echo():
 def test_auto_deny_lets_the_model_retry(isolated_dirs):
     async def main():
         eng = PhanosEngine(project_dir=str(isolated_dirs))
-        risky = {"id": "c1", "name": "bash", "arguments": json.dumps({"command": "uptime | awk '{print $1}'"})}
+        risky = {"id": "c1", "name": "bash", "arguments": json.dumps({"command": "uptime | xargs echo"})}
         simple = {"id": "c2", "name": "bash", "arguments": json.dumps({"command": "uptime"})}
         eng.registry.stream_chat = scripted(
             [
@@ -257,3 +257,36 @@ def test_auto_deny_lets_the_model_retry(isolated_dirs):
         assert "refusée sans accord" in md and "Bilan fait." in md
 
     asyncio.run(main())
+
+
+def test_harmless_awk_and_sed_in_pipelines():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    ok = (
+        "ps aux | awk '{print $1, $4}' | sort -k2 -nr | head",
+        "df -h | awk 'NR>1 {print $5, $6}'",
+        "free -h | sed -n '2p'",
+        "ps aux | sed 's/  */ /g' | head",
+        "df -h | grep -i sda",
+        "df -h | awk 'NR==1 || ($5+0 > 50)'",
+    )
+    for cmd in ok:
+        assert pol.evaluate("bash", cmd) == "allow", cmd
+    bad = (
+        "ps | awk '{system(\"rm -rf x\")}'",
+        "ps | awk '{print > \"f\"}'",
+        "ps | awk '{print | \"sh\"}'",
+        "ps | awk '{print ENVIRON[\"KEY\"]}'",
+        "ps | awk -f prog.awk",
+        "ps | sed 's/a/b/w out'",
+        "ps | sed 's/a/b/e'",
+        "ps | sed -i 's/a/b/' f",
+        "ps | sed 'e rm x'",
+        'ps | awk "{print $1}"',
+        "awk 'BEGIN{system(\"id\")}'",
+        "ps | sort -o f",
+        "ps | awk '{print}' ~/.ssh/id_rsa",
+    )
+    for cmd in bad:
+        assert pol.evaluate("bash", cmd) != "allow", cmd

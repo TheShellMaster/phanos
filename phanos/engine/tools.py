@@ -819,8 +819,9 @@ TOOLS: dict[str, Tool] = {
             "Préférez les outils dédiés (read, grep, glob, edit) aux équivalents shell. "
             "Utilisez des chemins absolus plutôt que `cd`. Délai par défaut 120 s, maximum 600 s. "
             "Pour s'informer sur le système, les commandes de lecture (df, free, ps, uptime, lsblk, "
-            "systemctl status…) suivies au besoin de `| sort | head | grep | wc` passent sans demander "
-            "l'accord ; awk, sed, xargs ou une redirection exigent l'accord de l'utilisateur.",
+            "systemctl status…) suivies au besoin de `| sort | head | grep | wc`, ou d'un awk/sed entre "
+            "apostrophes qui ne fait que transformer le texte, passent sans demander l'accord ; system(), "
+            "$(…), xargs, sed -i ou une redirection vers un fichier exigent l'accord de l'utilisateur.",
             _obj(
                 {
                     "command": {"type": "string", "description": "Commande à exécuter"},

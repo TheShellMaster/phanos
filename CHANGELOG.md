@@ -30,6 +30,7 @@
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence. `phanos doctor` la signale aussi (code de sortie 1).
 - Permissions : `"Deny"` / `"DENY"` sont reconnus ; une valeur inconnue vaut `ask`.
 - `webfetch` : « Toujours » n'autorise que le site concerné, plus tout le réseau.
+- awk/sed dans un enchaînement `|` autorisés quand le programme ne fait que transformer le texte (ni `system`, `getline`, `ENVIRON`, redirection, `sed -i`, `w`/`e`, `awk -f`) ; instantanés conservés pour un disque débranché.
 - Mode `-p` sans terminal : une action refusée renvoie au modèle une explication et il peut retenter avec des commandes simples ; `;`, `2>/dev/null`, `2>&1`, `--no-pager` et `echo` seul acceptés dans les chaînes sûres.
 - Enchaînements `&&` de commandes sûres autorisés ; enchaînements `|` vers des filtres sûrs (`sort`, `head`, `grep`, `wc`…) autorisés quand chaque morceau l'est ; `sort -o` demande l'accord.
 - Diagnostic système sans demande : `df`, `free`, `ps`, `uptime`, `lsblk`, `systemctl status`, `ip a`… (lecture seule) ; `grep` accepte un fichier unique ; `glob` comprend `./` et les chemins absolus ; listes envoyées en texte JSON acceptées.

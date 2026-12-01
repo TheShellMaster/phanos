@@ -145,7 +145,35 @@ def _is_compound(command: str) -> bool:
 
 
 # Filtres de texte sans effet de bord, utilisables après un `|`.
-_PIPE_FILTERS = re.compile(r"^(sort|head|tail|wc|grep|uniq|cut|tr|column|nl)(\s|$)")
+_PIPE_FILTERS = re.compile(r"^(sort|head|tail|wc|grep|uniq|cut|tr|column|nl|awk|gawk|mawk|sed)(\s|$)")
+
+# Programme awk qui ne fait que transformer du texte : ni commande, ni fichier, ni environnement.
+_AWK_UNSAFE = re.compile(
+    r"system|getline|ENVIRON|PROCINFO|@|\bclose\b|\bfflush\b|\bprintf?\b[^;}]*(>|(?<!\|)\|(?!\|))|(?<!\|)\|(?!\|)"
+)
+# sed : substitutions (sans drapeau w/e) et impressions/suppressions de lignes uniquement.
+_SED_CMD = r"(\d+|\$|/[^/]*/)?(,(\d+|\$|/[^/]*/))?\s*(p|d|q|s/[^/]*/[^/]*/[gIip0-9]*)"
+_SED_SAFE = re.compile(rf"^\s*{_SED_CMD}(\s*;\s*{_SED_CMD})*\s*;?\s*$")
+_PROGRAM = re.compile(r"(?<![\w-])(awk|gawk|mawk|sed)((?:\s+-[A-Za-z](?:\s*[^\s']+)?)*)\s+'([^']*)'")
+
+
+_RISKY_FILTER_FLAG = re.compile(
+    r"^sort\b.*\s-\w*o|^sed\b.*\s(-\w*i|--in-place)|^(g|m)?awk\b.*\s(-\w*[fo]|--(file|pretty|profile|dump))"
+)
+
+
+def _neutralize_programs(command: str) -> str:
+    """Remplace les programmes awk/sed inoffensifs entre apostrophes par `P` avant l'analyse."""
+
+    def repl(m: re.Match[str]) -> str:
+        tool, opts, prog = m.group(1), m.group(2), m.group(3)
+        if tool == "sed":
+            ok = re.fullmatch(r"(\s+-[nEr])*", opts) is not None and _SED_SAFE.match(prog) is not None
+        else:
+            ok = re.fullmatch(r"(\s+-F\s*[^\s']+)*", opts) is not None and not _AWK_UNSAFE.search(prog)
+        return f"{tool}{opts} P" if ok else m.group(0)
+
+    return _PROGRAM.sub(repl, command)
 
 
 def _is_safe_pipeline(command: str) -> bool:
@@ -155,8 +183,14 @@ def _is_safe_pipeline(command: str) -> bool:
     parts = [p.strip() for p in command.split("|")]
     if not all(parts):
         return False
-    # `sort -o fichier` écrit sur le disque.
-    return all(_PIPE_FILTERS.match(p) and not re.search(r"(^|\s)-o\S*", p) for p in parts[1:])
+    # `sort -o` et `sed -i` écrivent un fichier ; `awk -f` exécute un programme lu sur le disque.
+    # Un awk/sed dont le programme n'a pas été reconnu inoffensif garde ses guillemets : refusé.
+    return all(
+        _PIPE_FILTERS.match(p)
+        and not _RISKY_FILTER_FLAG.search(p)
+        and not (re.match(r"(g|m)?awk\b|sed\b", p) and re.search(r"['\"]", p))
+        for p in parts[1:]
+    )
 
 
 _HARMLESS_REDIRECT = re.compile(r"\s+(2>\s*/dev/null|2>&1|>\s*/dev/null)(?=\s|$)")
@@ -187,10 +221,13 @@ class PermissionPolicy:
             chain = [c.strip() for c in re.split(r"&&|;", pattern)]
             if all(chain) and all(self.evaluate("bash", c) == "allow" for c in chain):
                 return "allow"
-        if permission == "bash" and _is_safe_pipeline(pattern):
-            parts = [p.strip() for p in pattern.split("|")]
-            if all(self.evaluate("bash", p) == "allow" for p in parts):
-                return "allow"
+        if permission == "bash" and "|" in pattern:
+            neutral = _neutralize_programs(pattern)
+            if _is_safe_pipeline(neutral):
+                first, *rest = [p.strip() for p in neutral.split("|")]
+                # Les filtres lisent l'entrée standard : il suffit qu'ils ne visent aucun chemin extérieur.
+                if self.evaluate("bash", first) == "allow" and not any(_OUTSIDE.search(p) for p in rest):
+                    return "allow"
         return self._evaluate(permission, pattern)
 
     def _evaluate(self, permission: str, pattern: str) -> Action:

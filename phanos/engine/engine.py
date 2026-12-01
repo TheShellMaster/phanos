@@ -792,7 +792,8 @@ class PhanosEngine:
                     raise PermissionDenied(
                         f"Action « {permission} » refusée sans accord ({pattern}). Seules les commandes de "
                         "lecture simples passent : df, free, uptime, ps, lsblk, systemctl --failed, ls, cat…, "
-                        "éventuellement suivies de | sort | head | grep | wc. Pas de awk, $(…), sous-shell, "
+                        "éventuellement suivies de | sort | head | grep | wc ou d'un awk/sed qui ne fait que "
+                        "transformer le texte. Pas de system(), $(…), sous-shell, "
                         "|| ni chemin système. Réessayez ainsi, ou répondez avec ce que vous savez."
                     )
                 elif reply != "once":
