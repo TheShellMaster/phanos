@@ -132,6 +132,13 @@ async def _run_single_prompt_cli(
     try:
         await client.ensure_server()
         await catalog.refresh(client)
+        if not catalog.providers:
+            console.print(
+                "[bold #E06C75]✗ Aucun provider connecté.[/] Ajoutez une clé dans ~/.env "
+                "(GROQ_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY…) ou lancez [bold]phanos[/] puis /provider. "
+                "Diagnostic : [bold]phanos doctor[/]"
+            )
+            return 2
         entry = catalog.find_model(model_str) if model_str else catalog.get_default_model()
         if entry is None and model_str and "/" in model_str:
             pid, mid = model_str.split("/", 1)
@@ -150,6 +157,7 @@ async def _run_single_prompt_cli(
             f"[dim]│[/] [bold #7EC699]{'gratuit' if entry.is_promo_free else entry.provider_name}[/]"
         )
 
+        failed = False
         printed_tools: set[str] = set()
         text_parts: dict[str, str] = {}
         part_types: dict[str, str] = {}
@@ -176,7 +184,11 @@ async def _run_single_prompt_cli(
                 if info.get("sessionID") == sid and info.get("role") == "user":
                     user_msg_ids.add(str(info.get("id") or ""))
                 elif info.get("sessionID") == sid and info.get("error"):
-                    console.print(f"[bold #E06C75]✗ Erreur : {info['error']}[/]")
+                    err = info["error"]
+                    if isinstance(err, dict):
+                        err = (err.get("data") or {}).get("message") or err.get("message") or err
+                    console.print(f"[bold #E06C75]✗ {err}[/]", markup=True, highlight=False)
+                    failed = True
                     break
 
             elif etype == "message.part.updated":
@@ -241,7 +253,7 @@ async def _run_single_prompt_cli(
         final_text = "\n".join(v.strip() for v in text_parts.values() if v.strip())
         if final_text:
             console.print(final_text)
-        return 0
+        return 1 if failed else 0
     finally:
         await client.close()
 
