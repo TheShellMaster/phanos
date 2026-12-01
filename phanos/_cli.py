@@ -17,12 +17,6 @@ from phanos.cli import FrenchParser as _Parser
 from phanos.cli import HelpFormatter as _HelpFormatter
 from phanos.core.providers import ModelEntry, ProviderCatalog
 from phanos.engine import PhanosEngine
-from phanos.ui.widgets.claude_tools.tool_call_widget import (
-    BULLET_CHAR,
-    TREE_CONNECTOR,
-    format_tool_header,
-)
-from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS, render_frame
 
 
 def _clip(text: str, width: int = 100) -> str:
@@ -131,6 +125,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 async def _list_models_cli(project_dir: str) -> int:
+    # Import tardif : Textual coûte plusieurs secondes à charger, inutile pour --sessions ou --export.
+    from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS, render_frame
+
     console = Console()
     client = PhanosEngine(project_dir=project_dir)
     catalog = ProviderCatalog()
@@ -177,6 +174,12 @@ async def _run_single_prompt_cli(
     session_id: str | None = None,
     continue_last: bool = False,
 ) -> int:
+    from phanos.ui.widgets.claude_tools.tool_call_widget import (
+        BULLET_CHAR,
+        TREE_CONNECTOR,
+        format_tool_header,
+    )
+
     console = Console()
     client = PhanosEngine(project_dir=project_dir)
     catalog = ProviderCatalog()
