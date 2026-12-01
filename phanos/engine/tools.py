@@ -422,10 +422,18 @@ def _walk(root: Path):
             yield Path(dirpath) / name
 
 
+def _require_dir(root: Path) -> None:
+    if not root.exists():
+        raise ToolError(f"Dossier introuvable : {root}")
+    if not root.is_dir():
+        raise ToolError(f"{root} est un fichier, pas un dossier. Utilisez l'outil `read`.")
+
+
 async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     pattern = str(args.get("pattern") or "")
     root = ctx.resolve(str(args.get("path") or "."))
     await ctx.guard_external(root)
+    _require_dir(root)
     if not pattern:
         raise ToolError("Le paramètre `pattern` est requis.")
 
@@ -462,6 +470,7 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     pattern = str(args.get("pattern") or "")
     root = ctx.resolve(str(args.get("path") or "."))
     await ctx.guard_external(root)
+    _require_dir(root)
     include = str(args.get("include") or "")
     if not pattern:
         raise ToolError("Le paramètre `pattern` est requis.")
@@ -516,8 +525,7 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 async def _list(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     root = ctx.resolve(str(args.get("path") or "."))
     await ctx.guard_external(root)
-    if not root.is_dir():
-        raise ToolError(f"Dossier introuvable : {root}")
+    _require_dir(root)
     extra_ignore = [str(x) for x in (args.get("ignore") or [])]
     lines: list[str] = [f"{root}/"]
     count = 0

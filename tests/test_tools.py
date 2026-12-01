@@ -276,3 +276,15 @@ def test_webfetch_gzip_response(isolated_dirs, monkeypatch):
     real = httpx.AsyncClient
     monkeypatch.setattr(T.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     assert run(T._webfetch({"url": "https://example.com"}, ctx(isolated_dirs))).output == "bonjour"
+
+
+def test_search_tools_reject_missing_or_file_path(isolated_dirs):
+    import pytest
+
+    c = ctx(isolated_dirs)
+    (isolated_dirs / "f.txt").write_text("a\n")
+    for fn, args in [(T._glob, {"pattern": "*"}), (T._grep, {"pattern": "a"}), (T._list, {})]:
+        with pytest.raises(T.ToolError, match="Dossier introuvable"):
+            run(fn({**args, "path": "nope"}, c))
+        with pytest.raises(T.ToolError, match="pas un dossier"):
+            run(fn({**args, "path": "f.txt"}, c))
