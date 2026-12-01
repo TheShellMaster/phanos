@@ -133,11 +133,25 @@ def _rel(ctx: ToolContext, p: Path) -> str:
 
 
 # ---------------------------------------------------------------------------- bash
+
+
+def _int_arg(args: dict[str, Any], key: str, default: int, lo: int, hi: int) -> int:
+    """Entier borné ; une valeur non numérique donne une erreur lisible par le modèle."""
+    raw = args.get(key)
+    if raw in (None, "", 0):
+        return default
+    try:
+        value = int(float(raw))
+    except (TypeError, ValueError):
+        raise ToolError(f"`{key}` doit être un nombre entier (reçu : {raw!r}).") from None
+    return min(max(value, lo), hi)
+
+
 async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     command = str(args.get("command") or "").strip()
     if not command:
         raise ToolError("Le paramètre `command` est requis.")
-    timeout_ms = min(int(args.get("timeout") or 120_000), 600_000)
+    timeout_ms = _int_arg(args, "timeout", 120_000, 1_000, 600_000)
     await ctx.ask("bash", [command], {"command": command, "description": args.get("description", "")})
 
     # Sortie dans un fichier temporaire plutôt qu'un tube : un processus lancé en
@@ -213,8 +227,8 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if b"\x00" in raw[:8000]:
         raise ToolError(f"{path} semble binaire ({len(raw)} octets) : lecture refusée.")
     lines = raw.decode("utf-8", "replace").splitlines()
-    offset = max(int(args.get("offset") or 1), 1)
-    limit = int(args.get("limit") or READ_DEFAULT_LIMIT)
+    offset = _int_arg(args, "offset", 1, 1, 10**9)
+    limit = _int_arg(args, "limit", READ_DEFAULT_LIMIT, 1, 10**9)
     window = lines[offset - 1 : offset - 1 + limit]
     body = "\n".join(
         f"{i:>6}\t{ln if len(ln) <= MAX_LINE_CHARS else ln[:MAX_LINE_CHARS] + f'… [ligne tronquée : {len(ln) - MAX_LINE_CHARS} caractères de plus]'}"

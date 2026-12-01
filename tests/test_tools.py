@@ -322,3 +322,16 @@ def test_permission_values_are_normalized():
     assert pol.evaluate("edit", "a.py") == "deny"
     assert pol.evaluate("bash", "rm x") == "deny"
     assert pol.evaluate("bash", "make") == "ask"
+
+
+def test_numeric_args_are_validated(isolated_dirs):
+    import pytest
+
+    c = ctx(isolated_dirs)
+    (isolated_dirs / "f.txt").write_text("a\nb\n")
+    assert run(T._read({"filePath": "f.txt", "offset": "2"}, c)).output == "     2\tb"
+    with pytest.raises(T.ToolError, match="nombre entier"):
+        run(T._read({"filePath": "f.txt", "offset": "abc"}, c))
+    with pytest.raises(T.ToolError, match="nombre entier"):
+        run(T._bash({"command": "echo x", "timeout": "abc"}, c))
+    assert run(T._bash({"command": "echo x", "timeout": -5}, c)).output.strip() == "x"

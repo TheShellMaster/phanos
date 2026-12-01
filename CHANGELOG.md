@@ -22,6 +22,7 @@
 - Outils `edit`, `multiedit`, `write` : les fichiers en fins de ligne Windows (CRLF) le restent au lieu d'être convertis en entier.
 - Outil `grep` : chemins relatifs au projet et message clair pour une expression régulière invalide.
 - Outil `read` : une ligne très longue tronquée indique combien de caractères manquent.
+- Outils `read` et `bash` : `offset`, `limit`, `timeout` non numériques donnent une erreur claire ; un délai négatif ou trop court est relevé à 1 s.
 - Un fichier de session corrompu est ignoré au lieu de faire planter `phanos --sessions`.
 - Outils `glob`, `grep`, `list` : message clair si le dossier n'existe pas ou désigne un fichier.
 - Sécurité : `git branch -D`, `rg --pre`, `--output` et `tree -o` ne sont plus autorisés sans demander. `echo $VARIABLE` non plus (fuite de clés).
