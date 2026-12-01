@@ -30,6 +30,7 @@
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence. `phanos doctor` la signale aussi (code de sortie 1).
 - Permissions : `"Deny"` / `"DENY"` sont reconnus ; une valeur inconnue vaut `ask`.
 - `webfetch` : « Toujours » n'autorise que le site concerné, plus tout le réseau.
+- `read`/`edit` : les fichiers en Latin-1/Windows-1252 sont lus correctement et réécrits dans leur encodage (les accents ne sont plus remplacés par �).
 - `glob` : `*` ne traverse plus les dossiers (`src/*.py` ne renvoie plus `src/sub/b.py`) ; `**` reste récursif. Les accolades `*.{ts,tsx}` sont reconnues (aussi pour `include` de `grep` sans ripgrep).
 - `bash` : la sortie gardée en mémoire est bornée (début + fin), une commande très bavarde ne sature plus la RAM.
 - Sécurité : écrire hors du dossier du projet (`write`, `edit`, `multiedit`) demande l'accord `external_directory`, même si `edit` est en `allow`.

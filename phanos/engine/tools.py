@@ -248,7 +248,7 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     raw = path.read_bytes()
     if b"\x00" in raw[:8000]:
         raise ToolError(f"{path} semble binaire ({len(raw)} octets) : lecture refusée.")
-    lines = raw.decode("utf-8", "replace").splitlines()
+    lines = _decode(raw)[0].splitlines()
     offset = _int_arg(args, "offset", 1, 1, 10**9)
     limit = _int_arg(args, "limit", READ_DEFAULT_LIMIT, 1, 10**9)
     window = lines[offset - 1 : offset - 1 + limit]
@@ -392,16 +392,32 @@ def _apply_edit(content: str, old: str, new: str, replace_all: bool) -> tuple[st
     return updated, (len(spans) if replace_all else 1), strategy
 
 
+def _decode(raw: bytes) -> tuple[str, str]:
+    """UTF-8 d'abord ; sinon Windows-1252/Latin-1 (vieux fichiers) pour ne pas abîmer les accents."""
+    for enc in ("utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc), enc
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace"), "utf-8"
+
+
 def _load_text(path: Path) -> tuple[str, str]:
-    """Contenu normalisé en `\n` et fin de ligne d'origine (`\r\n` conservé à l'écriture)."""
-    raw = path.read_bytes().decode("utf-8", "replace")
+    """Contenu normalisé en `\n` et format d'origine (fin de ligne + encodage), rendu tel quel à l'écriture."""
+    raw, enc = _decode(path.read_bytes())
     eol = "\r\n" if "\r\n" in raw else "\n"
-    return raw.replace("\r\n", "\n"), eol
+    return raw.replace("\r\n", "\n"), eol if enc == "utf-8" else f"{eol}\0{enc}"
 
 
 def _save_text(path: Path, text: str, eol: str = "\n") -> None:
+    eol, _, enc = eol.partition("\0")
     text = text.replace("\r\n", "\n")
-    path.write_bytes((text.replace("\n", eol) if eol != "\n" else text).encode("utf-8"))
+    out = text.replace("\n", eol) if eol != "\n" else text
+    try:
+        data = out.encode(enc or "utf-8")
+    except UnicodeEncodeError:
+        data = out.encode("utf-8")  # caractère absent de l'ancien encodage : on passe en UTF-8
+    path.write_bytes(data)
 
 
 async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:

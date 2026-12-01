@@ -412,3 +412,12 @@ def test_glob_braces(isolated_dirs):
         (isolated_dirs / f).write_text("x")
     out = run(T._glob({"pattern": "*.{ts,tsx}"}, ctx(isolated_dirs))).output.split()
     assert sorted(out) == ["a.ts", "b.tsx"]
+
+
+def test_latin1_file_read_and_edit_keep_accents(isolated_dirs):
+    f = isolated_dirs / "vieux.txt"
+    f.write_bytes("café crème\n".encode("cp1252"))
+    c = ctx(isolated_dirs)
+    assert "café" in run(T._read({"filePath": "vieux.txt"}, c)).output
+    run(T._edit({"filePath": "vieux.txt", "oldString": "crème", "newString": "brûlée"}, c))
+    assert f.read_bytes() == "café brûlée\n".encode("cp1252")
