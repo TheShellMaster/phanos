@@ -22,7 +22,7 @@ kbd { font-family: var(--mono); font-size: .85em; border: 1px solid var(--line-s
 
 /* Commande copiable */
 .h-copy { display: inline-flex; align-items: center; gap: 12px; background: var(--paper-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px 9px 9px 16px; max-width: 100%; }
-.h-copy code { font-size: 14.5px; white-space: nowrap; overflow-x: auto; }
+.h-copy code { font-size: 14.5px; min-width: 0; overflow-wrap: anywhere; }
 .h-copy__dollar { color: var(--faint); }
 .h-copy__btn { font-size: 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; cursor: pointer; color: var(--muted); transition: color .2s, border-color .2s; }
 .h-copy__btn:hover { color: var(--ink); border-color: var(--line-strong); }
@@ -34,6 +34,7 @@ kbd { font-family: var(--mono); font-size: .85em; border: 1px solid var(--line-s
 .h-hero { padding: clamp(56px, 8vw, 104px) 0 clamp(56px, 7vw, 88px); position: relative; overflow: hidden; }
 .h-hero::before { content: ""; position: absolute; right: -10%; top: -20%; width: 60%; height: 120%; background: radial-gradient(closest-side, var(--accent-glow), transparent 72%); opacity: .55; pointer-events: none; }
 .h-hero__grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: clamp(32px, 5vw, 64px); align-items: center; position: relative; }
+.h-hero__grid > * { min-width: 0; }
 
 /* Terminal de démonstration */
 .h-term { margin: 0; background: var(--ink-2); color: #efe6d8; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); overflow: hidden; }

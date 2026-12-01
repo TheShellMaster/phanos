@@ -184,9 +184,9 @@ if (drifters.length && !reduceMotion) {
 
 /* Installation */
 const INSTALL = {
-  uv:   { cmd: "uv tool install phanos-cli", desc: "Recommandé : uv installe Phanos dans un environnement isolé, en quelques secondes." },
-  pipx: { cmd: "pipx install phanos-cli",    desc: "Si vous utilisez déjà pipx : même résultat, un environnement isolé et la commande <code>phanos</code> dans le PATH." },
-  bin:  { cmd: "gh release download --repo TheShellMaster/phanos --pattern 'phanos-linux-*'", desc: "Sans Python : téléchargez le binaire de votre système depuis la <a class=\"h-link\" href=\"https://github.com/TheShellMaster/phanos/releases/latest\" rel=\"noopener\">dernière version</a>, rendez-le exécutable et placez-le dans le PATH." },
+  uv:   { cmd: "uv tool install git+https://github.com/TheShellMaster/phanos.git", desc: "Recommandé : uv installe Phanos dans un environnement isolé, en quelques secondes." },
+  pipx: { cmd: "pipx install git+https://github.com/TheShellMaster/phanos.git", desc: "Si vous utilisez déjà pipx : même résultat, un environnement isolé et la commande <code>phanos</code> dans le PATH." },
+  bin:  { cmd: "git clone https://github.com/TheShellMaster/phanos.git && cd phanos && ./install.sh", desc: "Le script installe uv si besoin, puis Phanos en mode éditable : <code>phanos upgrade</code> fera un simple <code>git pull</code>." },
 };
 const inCmd = document.getElementById("in-cmd");
 const inDesc = document.getElementById("in-desc");

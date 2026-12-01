@@ -53,7 +53,7 @@
           </div>
           <div class="h-copy">
             <span class="mono h-copy__dollar" aria-hidden="true">$</span>
-            <code class="mono" id="cmd-hero">uv tool install phanos-cli</code>
+            <code class="mono" id="cmd-hero">uv tool install git+https://github.com/TheShellMaster/phanos.git</code>
             <button class="h-copy__btn mono" type="button" data-copy="cmd-hero">Copier</button>
           </div>
         </div>
@@ -105,7 +105,9 @@
           <article class="h-card reveal"><h3>Sous-agents</h3><p>Une recherche longue est confiée à un sous-agent. Il travaille dans son propre contexte et ne renvoie que sa conclusion.</p></article>
           <article class="h-card reveal"><h3>Garde-fou anti-boucle</h3><p>Si le même appel revient trois fois de suite, Phanos s'arrête et vous demande avant de continuer.</p></article>
           <article class="h-card reveal"><h3>Compaction</h3><p>Quand le contexte approche de sa limite, les anciennes sorties d'outils sont élaguées, puis l'historique est résumé en point de reprise.</p></article>
-          <article class="h-card reveal"><h3>Sessions</h3><p>Chaque session est enregistrée en local. <code>phanos -c</code> reprend la dernière là où vous l'aviez laissée.</p></article>
+          <article class="h-card reveal"><h3>Sessions</h3><p>Chaque session est enregistrée en local : reprise (<code>phanos -c</code>), bifurcation, renommage et export Markdown ou JSON. Un clic sur un message ouvre ses options.</p></article>
+          <article class="h-card reveal"><h3>Undo des fichiers</h3><p>Avant chaque demande, un instantané du projet est pris dans un dépôt git séparé. <kbd>ctrl+z</kbd> retire le dernier tour et restaure les fichiers ; <code>/redo</code> le rétablit.</p></article>
+          <article class="h-card reveal"><h3>Coût et contexte</h3><p>Le panneau latéral (<kbd>ctrl+b</kbd>) montre l'occupation du contexte, les tokens, le coût et les fichiers modifiés. Les appels échoués sont relancés automatiquement.</p></article>
         </div>
       </div>
     </section>
@@ -118,7 +120,7 @@
           <h2 id="titre-outils" class="h-h2 reveal">Des outils faits pour ne pas casser votre code.</h2>
           <p class="h-sub reveal"><code>edit</code> remplace un passage exact et unique, avec des replis qui tolèrent les écarts d'indentation. <code>write</code> refuse d'écraser un fichier qu'il n'a pas lu. <code>bash</code> affiche sa sortie au fil de l'eau et s'arrête proprement si vous interrompez.</p>
           <ul class="h-tools reveal" aria-label="Outils disponibles">
-            <li><b>read</b> lignes numérotées</li><li><b>edit</b> remplacement exact</li><li><b>write</b> avec diff</li>
+            <li><b>read</b> lignes numérotées</li><li><b>edit</b> remplacement exact</li><li><b>multiedit</b> atomique</li><li><b>write</b> avec diff</li>
             <li><b>bash</b> sortie en direct</li><li><b>grep</b> via ripgrep</li><li><b>glob</b></li><li><b>list</b></li>
             <li><b>todowrite</b></li><li><b>webfetch</b></li><li><b>task</b> sous-agent</li>
           </ul>
@@ -183,16 +185,16 @@
       <div class="h-wrap">
         <p class="h-eyebrow mono reveal">05 · Installer</p>
         <h2 id="titre-install" class="h-h2 reveal">Une commande, puis <code>phanos</code>.</h2>
-        <p class="h-sub reveal">Phanos est un paquet Python (3.11 ou plus). Chaque version publie aussi des binaires autonomes pour Linux, macOS et Windows. Ensuite, <code>phanos upgrade</code> le tient à jour.</p>
+        <p class="h-sub reveal">Phanos est un outil Python (3.11 ou plus) installé depuis son dépôt git. Ensuite, <code>phanos upgrade</code> le tient à jour et <code>phanos doctor</code> vérifie l'installation.</p>
         <div class="h-install reveal">
           <div class="h-tabs" role="tablist" aria-label="Méthode d'installation">
             <button type="button" role="tab" id="in-uv" data-method="uv" aria-selected="true" tabindex="0">uv</button>
             <button type="button" role="tab" id="in-pipx" data-method="pipx" aria-selected="false" tabindex="-1">pipx</button>
-            <button type="button" role="tab" id="in-bin" data-method="bin" aria-selected="false" tabindex="-1">Binaire</button>
+            <button type="button" role="tab" id="in-bin" data-method="bin" aria-selected="false" tabindex="-1">Script</button>
           </div>
           <div class="h-copy h-copy--big" role="tabpanel" id="in-panel" aria-labelledby="in-uv">
             <span class="mono h-copy__dollar" aria-hidden="true">$</span>
-            <code class="mono" id="in-cmd">uv tool install phanos-cli</code>
+            <code class="mono" id="in-cmd">uv tool install git+https://github.com/TheShellMaster/phanos.git</code>
             <button class="h-copy__btn mono" type="button" data-copy="in-cmd">Copier</button>
           </div>
           <p class="h-install__hint" id="in-desc">Recommandé : uv installe Phanos dans un environnement isolé, en quelques secondes.</p>
@@ -202,6 +204,8 @@
           <div class="reveal"><code class="mono">phanos -p "explique ce dépôt"</code><p>Pose une seule question, sans interface.</p></div>
           <div class="reveal"><code class="mono">phanos --models</code><p>Liste les modèles disponibles avec vos clés.</p></div>
           <div class="reveal"><code class="mono">/model · /agent · /provider</code><p>Changent de modèle, d'agent ou de fournisseur en cours de session.</p></div>
+          <div class="reveal"><code class="mono">phanos serve</code><p>API HTTP locale (JSON et flux SSE) pour piloter Phanos depuis un éditeur ou un script.</p></div>
+          <div class="reveal"><code class="mono">phanos upgrade · doctor · uninstall</code><p>Mise à jour, diagnostic et désinstallation propre.</p></div>
         </div>
       </div>
     </section>
@@ -213,7 +217,7 @@
         <div>
           <details class="reveal"><summary>Mon code est-il envoyé quelque part ?</summary><p>Seulement au fournisseur de modèle que vous avez choisi, au moment où l'agent en a besoin. Le moteur, les sessions et la configuration restent sur votre machine. Avec Ollama en local, rien ne sort.</p></details>
           <details class="reveal"><summary>Faut-il payer pour l'utiliser ?</summary><p>Phanos est gratuit. Vous fournissez votre propre clé. L'offre gratuite de Groq, les modèles <code>:free</code> d'OpenRouter ou un modèle Ollama local permettent de démarrer sans dépenser.</p></details>
-          <details class="reveal"><summary>Peut-il casser mon projet ?</summary><p>Par défaut, toute modification de fichier et toute commande qui n'est pas en lecture seule vous sont soumises avant exécution. L'agent plan ne peut rien modifier. Les règles se règlent dans <code>config.json</code>.</p></details>
+          <details class="reveal"><summary>Peut-il casser mon projet ?</summary><p>Par défaut, toute modification de fichier et toute commande qui n'est pas en lecture seule vous sont soumises avant exécution. L'agent plan ne peut rien modifier, et <kbd>ctrl+z</kbd> annule un tour en restaurant les fichiers. Les règles se règlent dans <code>config.json</code>.</p></details>
           <details class="reveal"><summary>Suit-il les conventions de mon projet ?</summary><p>Oui. Phanos lit <code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>PHANOS.md</code> ou <code>.cursorrules</code> en remontant depuis le dossier du projet, plus vos consignes globales dans <code>~/.config/phanos/AGENTS.md</code>.</p></details>
         </div>
       </div>
