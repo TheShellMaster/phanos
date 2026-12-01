@@ -6,7 +6,9 @@ fichiers modifiés remis à l'identique, fichiers créés depuis supprimés. Le 
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -40,6 +42,10 @@ class Snapshots:
     def _init(self) -> None:
         if not (self.gitdir / "HEAD").exists():
             self.gitdir.mkdir(parents=True, exist_ok=True)
+            # Copies des fichiers du projet : privées, comme les sessions.
+            for d in (data_dir(), data_dir() / "snapshots", self.gitdir):
+                with contextlib.suppress(OSError):
+                    os.chmod(d, 0o700)
             self._git("init", "-q")
             self._git("config", "core.autocrlf", "false")
             excl = self.gitdir / "info" / "exclude"
