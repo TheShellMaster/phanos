@@ -16,14 +16,14 @@ def scripted(steps):
     return stream_chat
 
 
-async def drive(engine, sid, text):
+async def drive(engine, sid, text, reply="always"):
     done = asyncio.Event()
 
     async def listen():
         async for ev in engine.stream_events():
             p = ev["payload"]
             if p["type"] == "permission.asked":
-                await engine.reply_permission(p["properties"]["id"], "always")
+                await engine.reply_permission(p["properties"]["id"], reply)
             if p["type"] == "session.status" and p["properties"]["status"]["type"] == "idle":
                 done.set()
                 return
@@ -211,3 +211,49 @@ def test_and_chains_of_safe_commands_allowed():
     assert pol.evaluate("bash", "uptime && ps aux | sort -k4 -nr | head") == "allow"
     for cmd in ("free -h && rm -rf x", "df && ", "df &&& rm x", "df & rm x", "ps && echo $HOME"):
         assert pol.evaluate("bash", cmd) != "allow", cmd
+
+
+def test_semicolons_and_null_redirects_in_safe_chains():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    assert pol.evaluate("bash", "df -h / 2>/dev/null; echo '---'; free -h; uptime") == "allow"
+    assert pol.evaluate("bash", "systemctl --failed 2>&1") == "allow"
+    for cmd in (
+        "df; rm x",
+        "free > out.txt",
+        "free 2>/dev/null > out.txt",
+        'echo "$(nproc)"',
+        "systemctl --failed || reboot",
+        "df 2>/dev/null; cat ~/.ssh/id_rsa",
+        "df 2>/dev/nullx",
+    ):
+        assert pol.evaluate("bash", cmd) != "allow", cmd
+
+
+def test_no_pager_and_bare_echo():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    assert pol.evaluate("bash", "echo; systemctl --no-pager --failed") == "allow"
+    assert pol.evaluate("bash", "systemctl --no-pager stop ssh") != "allow"
+
+
+def test_auto_deny_lets_the_model_retry(isolated_dirs):
+    async def main():
+        eng = PhanosEngine(project_dir=str(isolated_dirs))
+        risky = {"id": "c1", "name": "bash", "arguments": json.dumps({"command": "uptime | awk '{print $1}'"})}
+        simple = {"id": "c2", "name": "bash", "arguments": json.dumps({"command": "uptime"})}
+        eng.registry.stream_chat = scripted(
+            [
+                [("tool_call", risky), ("finish", "tool_calls")],
+                [("tool_call", simple), ("finish", "tool_calls")],
+                [("text", "Bilan fait."), ("finish", "stop")],
+            ]
+        )
+        s = await eng.create_session("t")
+        await drive(eng, s["id"], "bilan", reply="deny")
+        md = eng.export_session(s["id"], "md")
+        assert "refusée sans accord" in md and "Bilan fait." in md
+
+    asyncio.run(main())

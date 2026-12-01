@@ -785,6 +785,14 @@ class PhanosEngine:
                 push()
                 if reply == "always":
                     policy.remember(permission, pattern)
+                elif reply == "deny":
+                    # Refus automatique (mode -p sans terminal) : le modèle peut retenter autrement.
+                    raise PermissionDenied(
+                        f"Action « {permission} » refusée sans accord ({pattern}). Seules les commandes de "
+                        "lecture simples passent : df, free, uptime, ps, lsblk, systemctl --failed, ls, cat…, "
+                        "éventuellement suivies de | sort | head | grep | wc. Pas de awk, $(…), sous-shell, "
+                        "|| ni chemin système. Réessayez ainsi, ou répondez avec ce que vous savez."
+                    )
                 elif reply != "once":
                     raise _Rejected()
 

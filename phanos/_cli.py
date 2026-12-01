@@ -301,9 +301,9 @@ async def _run_single_prompt_cli(
                     a = answer.strip().lower()
                     reply = "always" if a.startswith("t") else "once" if a.startswith(("o", "y")) else "reject"
                 else:
-                    reply = "reject"
+                    reply = "deny"
                     console.print(f"[#E5C07B]⚠ Refusé ({what}) : relancez avec --yes pour autoriser les actions.[/]")
-                if reply == "reject":
+                if reply in ("reject", "deny"):
                     refused = True
                 await client.reply_permission(req_id, reply)
 

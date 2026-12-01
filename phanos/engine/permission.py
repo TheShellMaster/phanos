@@ -26,6 +26,7 @@ SAFE_BASH = [
     "wc *",
     "file *",
     "which *",
+    "echo",
     "echo *",
     "tree*",
     "git status*",
@@ -158,6 +159,9 @@ def _is_safe_pipeline(command: str) -> bool:
     return all(_PIPE_FILTERS.match(p) and not re.search(r"(^|\s)-o\S*", p) for p in parts[1:])
 
 
+_HARMLESS_REDIRECT = re.compile(r"\s+(2>\s*/dev/null|2>&1|>\s*/dev/null)(?=\s|$)")
+
+
 class PermissionPolicy:
     def __init__(self, user_rules: dict[str, Any], agent: str = "build") -> None:
         self.rules: dict[str, dict[str, Action]] = {k: _as_table(v) for k, v in DEFAULTS.items()}
@@ -173,8 +177,14 @@ class PermissionPolicy:
         self.session_allow: dict[str, set[str]] = {}
 
     def evaluate(self, permission: str, pattern: str) -> Action:
-        if permission == "bash" and "&&" in pattern:
-            chain = [c.strip() for c in pattern.split("&&")]
+        if permission == "bash" and " --no-pager" in pattern:
+            # Option d'affichage seule : `systemctl --no-pager stop x` reste une demande.
+            return self.evaluate("bash", re.sub(r"\s--no-pager(?=\s|$)", "", pattern))
+        if permission == "bash" and _HARMLESS_REDIRECT.search(pattern):
+            # `2>/dev/null` et `2>&1` ne lisent ni n'écrivent aucun fichier.
+            return self.evaluate("bash", _HARMLESS_REDIRECT.sub("", pattern).strip())
+        if permission == "bash" and ("&&" in pattern or ";" in pattern):
+            chain = [c.strip() for c in re.split(r"&&|;", pattern)]
             if all(chain) and all(self.evaluate("bash", c) == "allow" for c in chain):
                 return "allow"
         if permission == "bash" and _is_safe_pipeline(pattern):
