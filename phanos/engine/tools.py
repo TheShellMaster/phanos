@@ -240,11 +240,11 @@ async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     existed = path.exists()
     if existed and str(path) not in ctx.read_files:
         raise ToolError(f"Lisez d'abord {path} avec `read` avant de l'écraser.")
-    before = path.read_text(encoding="utf-8", errors="replace") if existed else ""
+    before, eol = _load_text(path) if existed else ("", "\n")
     diff = _unified_diff(_rel(ctx, path), before, content)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    _save_text(path, content, eol)
     ctx.read_files.add(str(path))
     verb = "Fichier remplacé" if existed else "Fichier créé"
     return ToolResult(
@@ -342,6 +342,18 @@ def _apply_edit(content: str, old: str, new: str, replace_all: bool) -> tuple[st
     return updated, (len(spans) if replace_all else 1), strategy
 
 
+def _load_text(path: Path) -> tuple[str, str]:
+    """Contenu normalisé en `\n` et fin de ligne d'origine (`\r\n` conservé à l'écriture)."""
+    raw = path.read_bytes().decode("utf-8", "replace")
+    eol = "\r\n" if "\r\n" in raw else "\n"
+    return raw.replace("\r\n", "\n"), eol
+
+
+def _save_text(path: Path, text: str, eol: str = "\n") -> None:
+    text = text.replace("\r\n", "\n")
+    path.write_bytes((text.replace("\n", eol) if eol != "\n" else text).encode("utf-8"))
+
+
 async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
     edits = args.get("edits") or []
@@ -351,7 +363,7 @@ async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         raise ToolError(f"Fichier introuvable : {path}")
     if str(path) not in ctx.read_files:
         raise ToolError(f"Lisez d'abord {path} avec `read` avant de le modifier.")
-    content = path.read_text(encoding="utf-8", errors="replace")
+    content, eol = _load_text(path)
     updated, total = content, 0
     for i, e in enumerate(edits, 1):
         try:
@@ -363,7 +375,7 @@ async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         total += n
     diff = _unified_diff(_rel(ctx, path), content, updated)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
-    path.write_text(updated, encoding="utf-8")
+    _save_text(path, updated, eol)
     return ToolResult(
         f"{path} modifié : {len(edits)} modification(s), {total} remplacement(s).",
         title=_rel(ctx, path),
@@ -389,11 +401,11 @@ async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         raise ToolError(f"Fichier introuvable : {path}")
     if str(path) not in ctx.read_files:
         raise ToolError(f"Lisez d'abord {path} avec `read` avant de le modifier.")
-    content = path.read_text(encoding="utf-8", errors="replace")
-    updated, n, strategy = _apply_edit(content, old, new, replace_all)
+    content, eol = _load_text(path)
+    updated, n, strategy = _apply_edit(content, old.replace("\r\n", "\n"), new, replace_all)
     diff = _unified_diff(_rel(ctx, path), content, updated)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
-    path.write_text(updated, encoding="utf-8")
+    _save_text(path, updated, eol)
     note = "" if strategy == "exacte" else f" (correspondance tolérante : {strategy})"
     return ToolResult(
         f"{path} modifié : {n} remplacement(s){note}.",

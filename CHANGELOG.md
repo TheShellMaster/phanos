@@ -18,6 +18,7 @@
 - Outil `webfetch` : titre de page séparé, listes conservées, plus de « - » parasite venant de `<link>`.
 - Outil `read` : lecture au-delà de la fin signalée (au lieu de « fichier vide ») ; `write` sur un dossier : message explicite.
 - Outil `bash` : une commande qui lance un processus en arrière-plan (`… &`) rend la main tout de suite au lieu d'attendre sa fin.
+- Outils `edit`, `multiedit`, `write` : les fichiers en fins de ligne Windows (CRLF) le restent au lieu d'être convertis en entier.
 - Sécurité : lire, chercher ou lister hors du dossier du projet demande une autorisation (`external_directory`) ; `env` (qui affiche les clés d'API) n'est plus autorisé sans demande.
 - Sécurité : une commande autorisée d'office (`cat`, `ls`, `git status`…) ne couvre plus une commande chaînée (`;`, `&&`, `|`, `$(…)`), redirigée, destructrice (`find -delete`) ou visant un chemin hors du projet : elle est demandée. « Toujours » sur un dossier externe n'autorise plus tous les autres.
 - `phanos -p` lit l'invite sur l'entrée standard (`echo … | phanos -p`) ; `phanos doctor` sans codes couleur hors terminal.

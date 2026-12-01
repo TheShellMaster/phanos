@@ -188,3 +188,20 @@ def test_bash_background_process_does_not_block(isolated_dirs):
     t = time.monotonic()
     out = run(T._bash({"command": "sleep 20 & echo lancé"}, ctx(isolated_dirs))).output
     assert "lancé" in out and time.monotonic() - t < 5
+
+
+def test_edit_and_write_keep_crlf(isolated_dirs):
+    c = ctx(isolated_dirs)
+    f = isolated_dirs / "w.txt"
+    f.write_bytes(b"a = 1\r\nb = 2\r\n")
+    run(T._read({"filePath": "w.txt"}, c))
+    run(T._edit({"filePath": "w.txt", "oldString": "a = 1\nb = 2", "newString": "a = 0\nb = 0"}, c))
+    assert f.read_bytes() == b"a = 0\r\nb = 0\r\n"
+    run(T._multiedit({"filePath": "w.txt", "edits": [{"oldString": "a = 0", "newString": "a = 5"}]}, c))
+    assert f.read_bytes() == b"a = 5\r\nb = 0\r\n"
+    run(T._write({"filePath": "w.txt", "content": "x\ny\n"}, c))
+    assert f.read_bytes() == b"x\r\ny\r\n"
+    (isolated_dirs / "u.txt").write_bytes(b"a\nb\n")
+    run(T._read({"filePath": "u.txt"}, c))
+    run(T._edit({"filePath": "u.txt", "oldString": "a", "newString": "z"}, c))
+    assert (isolated_dirs / "u.txt").read_bytes() == b"z\nb\n"
