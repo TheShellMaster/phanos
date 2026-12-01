@@ -76,3 +76,19 @@ def test_browser_and_rebinding_requests_refused(isolated_dirs):
         server.close()
 
     asyncio.run(main())
+
+
+def test_negative_content_length_rejected(isolated_dirs):
+    async def main():
+        srv = PhanosServer(str(isolated_dirs))
+        server = await asyncio.start_server(srv.handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        w.write(b"POST /session HTTP/1.1\r\nHost: localhost\r\nContent-Length: -5\r\n\r\n")
+        await w.drain()
+        data = await r.read()
+        w.close()
+        assert int(data.split()[1]) == 400
+        server.close()
+
+    asyncio.run(main())
