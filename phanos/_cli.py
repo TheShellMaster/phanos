@@ -355,7 +355,11 @@ def _export_cli(project_dir: str, sid: str, fmt: str, output: str | None) -> int
         return 1
     text = engine.export_session(sid, fmt)
     if output:
-        Path(output).write_text(text, encoding="utf-8")
+        try:
+            Path(output).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"Écriture impossible : {output} ({exc.strerror or exc})", file=sys.stderr)
+            return 1
         print(f"Exporté : {output}", file=sys.stderr)
     else:
         print(text)
