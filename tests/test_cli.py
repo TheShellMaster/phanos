@@ -169,3 +169,22 @@ def test_update_check_survives_corrupt_cache(isolated_dirs, monkeypatch):
     inst = type("I", (), {"method": "clone", "source": None})()
     monkeypatch.setattr(lifecycle, "detect_install", lambda: inst)
     assert lifecycle.check_for_update() is None
+
+
+def test_export_to_unwritable_path_is_clean(isolated_dirs):
+    import os
+
+    from phanos.engine.engine import Session, SessionStore
+
+    s = Session("ses_export1", str(isolated_dirs))
+    s.messages.append({"role": "user", "content": "bonjour"})
+    SessionStore().save(s)
+    env = {**os.environ}
+    r = subprocess.run(
+        [sys.executable, "-m", "phanos.cli", str(isolated_dirs), "--export", "ses_export1", "-o", "/nexiste/pas/x.md"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+    assert r.returncode == 1 and "Écriture impossible" in r.stderr and "Traceback" not in r.stderr
