@@ -254,6 +254,7 @@ _SEEN_MTIME: dict[str, int] = {}
 
 async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
+    await ctx.guard_external(path)
     content = str(args.get("content") if args.get("content") is not None else "")
     if path.is_dir():
         raise ToolError(f"{path} est un dossier : indiquez un chemin de fichier.")
@@ -383,6 +384,7 @@ def _save_text(path: Path, text: str, eol: str = "\n") -> None:
 
 async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
+    await ctx.guard_external(path)
     edits = args.get("edits") or []
     if not isinstance(edits, list) or not edits:
         raise ToolError("`edits` doit être une liste non vide de {oldString, newString, replaceAll?}.")
@@ -413,6 +415,7 @@ async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
 async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
+    await ctx.guard_external(path)
     old = str(args.get("oldString") if args.get("oldString") is not None else "")
     new = str(args.get("newString") if args.get("newString") is not None else "")
     replace_all = bool(args.get("replaceAll"))

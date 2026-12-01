@@ -369,3 +369,16 @@ def test_glob_returns_project_relative_paths(isolated_dirs):
     (isolated_dirs / "src").mkdir()
     (isolated_dirs / "src" / "a.py").write_text("")
     assert run(T._glob({"pattern": "**/*.py"}, ctx(isolated_dirs))).output == "src/a.py"
+
+
+def test_write_outside_project_asks_even_if_edit_allowed(isolated_dirs, tmp_path_factory):
+    asked = []
+    c = ctx(isolated_dirs)
+
+    async def ask(perm, patterns, meta):
+        asked.append(perm)
+
+    c.ask = ask
+    outside = tmp_path_factory.mktemp("dehors") / "x.txt"
+    run(T._write({"filePath": str(outside), "content": "x"}, c))
+    assert "external_directory" in asked
