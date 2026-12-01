@@ -97,6 +97,15 @@ dernier tour **et** restaure les fichiers créés, modifiés ou supprimés ; `/r
 sensibles demandent une autorisation (une fois, toujours, ou refus) ; l'agent **plan** ne peut rien
 modifier.
 
+Les commandes qui ne font que lire passent sans demander : `ls`, `cat`, `git status`…, et le
+diagnostic système (`df`, `free`, `ps`, `uptime`, `lsblk`, `systemctl status`, `ip a`…), y compris
+enchaînées par `&&`, `;` ou suivies de `| sort | head | grep | wc`. Vous pouvez donc demander
+« fais un bilan de santé de ma machine » ; tout ce qui modifie le système attend votre accord.
+
+```sh
+phanos -p "Combien de place reste-t-il sur le disque ?"   # sans interface
+```
+
 ## En ligne de commande
 
 ```sh
