@@ -196,6 +196,13 @@ async def _run_single_prompt_cli(
             entry = ModelEntry(provider_id=pid, provider_name=pid, model_id=mid, display_name=mid)
         elif entry is None:
             entry = catalog.get_default_model()
+            Console(stderr=True).print(
+                f"[#D9AE62]⚠ Modèle « {model_str} » introuvable : {entry.full_id} utilisé (liste : phanos --models).[/]"
+            )
+        if not model_str and catalog.preferred and catalog.find_model(catalog.preferred) is None:
+            Console(stderr=True).print(
+                f"[#D9AE62]⚠ Modèle configuré « {catalog.preferred} » indisponible : {entry.full_id} utilisé.[/]"
+            )
 
         from phanos.ui.widgets.claude_tools import tool_call_widget as _tcw
 
