@@ -15,6 +15,7 @@ import html
 import os
 import re
 import shutil
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -139,39 +140,42 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     timeout_ms = min(int(args.get("timeout") or 120_000), 600_000)
     await ctx.ask("bash", [command], {"command": command, "description": args.get("description", "")})
 
+    # Sortie dans un fichier temporaire plutôt qu'un tube : un processus lancé en
+    # arrière-plan (`serveur &`) garderait le tube ouvert et bloquerait l'outil.
+    sink = tempfile.TemporaryFile()
     proc = await asyncio.create_subprocess_shell(
         command,
         cwd=ctx.project_dir,
-        stdout=asyncio.subprocess.PIPE,
+        stdout=sink,
         stderr=asyncio.subprocess.STDOUT,
         stdin=asyncio.subprocess.DEVNULL,
         start_new_session=True,
         env={**os.environ, "PHANOS": "1", "GIT_PAGER": "cat", "PAGER": "cat"},
     )
     chunks: list[str] = []
+    pos = 0
 
-    async def pump() -> None:
-        assert proc.stdout is not None
-        while True:
-            data = await proc.stdout.read(4096)
-            if not data:
-                break
+    def drain() -> None:
+        nonlocal pos
+        sink.seek(pos)
+        data = sink.read()
+        if data:
+            pos += len(data)
             chunks.append(data.decode("utf-8", "replace"))
             ctx.update({"output": _truncate("".join(chunks), 8000)})
 
+    async def pump() -> None:
+        while proc.returncode is None:
+            drain()
+            await asyncio.sleep(0.1)
+
     pump_task = asyncio.create_task(pump())
-    # On attend la fin du shell, pas la fermeture du tube : un processus lancé
-    # en arrière-plan (`serveur &`) garde le tube ouvert et bloquerait l'outil.
     wait_task = asyncio.create_task(proc.wait())
     abort_task = asyncio.create_task(ctx.abort.wait())
     done, _ = await asyncio.wait(
         {wait_task, abort_task}, timeout=timeout_ms / 1000, return_when=asyncio.FIRST_COMPLETED
     )
-    if wait_task in done:
-        try:
-            await asyncio.wait_for(asyncio.shield(pump_task), 0.5)
-        except asyncio.TimeoutError:
-            pump_task.cancel()
+    pump_task.cancel()
     note = ""
     if wait_task not in done:
         note = "\n[commande interrompue]" if abort_task in done else f"\n[délai dépassé après {timeout_ms} ms]"
@@ -182,6 +186,8 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         pump_task.cancel()
     abort_task.cancel()
     code = await proc.wait()
+    drain()
+    sink.close()
     out = _truncate("".join(chunks)).rstrip() + note
     if code not in (0, None) and not note:
         out += f"\n[code de sortie {code}]"
