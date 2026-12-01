@@ -34,6 +34,8 @@ class FrenchParser(argparse.ArgumentParser):
         ("unrecognized arguments", "arguments inconnus"),
         ("expected one argument", "une valeur est attendue"),
         ("invalid choice", "choix invalide"),
+        ("invalid int value", "nombre entier invalide"),
+        ("the following arguments are required", "arguments obligatoires manquants"),
         ("choose from", "choisir parmi"),
         ("argument ", "option "),
     )
