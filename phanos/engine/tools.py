@@ -160,12 +160,20 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
             ctx.update({"output": _truncate("".join(chunks), 8000)})
 
     pump_task = asyncio.create_task(pump())
+    # On attend la fin du shell, pas la fermeture du tube : un processus lancé
+    # en arrière-plan (`serveur &`) garde le tube ouvert et bloquerait l'outil.
+    wait_task = asyncio.create_task(proc.wait())
     abort_task = asyncio.create_task(ctx.abort.wait())
     done, _ = await asyncio.wait(
-        {pump_task, abort_task}, timeout=timeout_ms / 1000, return_when=asyncio.FIRST_COMPLETED
+        {wait_task, abort_task}, timeout=timeout_ms / 1000, return_when=asyncio.FIRST_COMPLETED
     )
+    if wait_task in done:
+        try:
+            await asyncio.wait_for(asyncio.shield(pump_task), 0.5)
+        except asyncio.TimeoutError:
+            pump_task.cancel()
     note = ""
-    if pump_task not in done:
+    if wait_task not in done:
         note = "\n[commande interrompue]" if abort_task in done else f"\n[délai dépassé après {timeout_ms} ms]"
         try:
             os.killpg(proc.pid, 9)

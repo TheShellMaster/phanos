@@ -180,3 +180,11 @@ def test_safe_prefix_does_not_cover_chained_commands():
     assert p.evaluate("bash", "cat a.txt; rm x") == "ask"
     assert PermissionPolicy({"bash": {"*": "allow"}}).evaluate("bash", "a; b") == "allow"
     assert PermissionPolicy({"bash": {"rm -rf*": "deny"}}).evaluate("bash", "rm -rf / ; ls") == "deny"
+
+
+def test_bash_background_process_does_not_block(isolated_dirs):
+    import time
+
+    t = time.monotonic()
+    out = run(T._bash({"command": "sleep 20 & echo lancé"}, ctx(isolated_dirs))).output
+    assert "lancé" in out and time.monotonic() - t < 5
