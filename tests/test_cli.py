@@ -101,3 +101,20 @@ def test_prompt_from_stdin_requires_text(monkeypatch, capsys):
         _cli.main()
     assert exc.value.code == 2
     assert "aucune invite" in capsys.readouterr().err
+
+
+def test_unknown_session_and_missing_dir_rejected(monkeypatch, tmp_path, capsys):
+    import pytest
+
+    from phanos import _cli
+
+    monkeypatch.setattr("sys.argv", ["phanos", "-p", "x", str(tmp_path / "absent")])
+    with pytest.raises(SystemExit) as exc:
+        _cli.main()
+    assert exc.value.code == 2
+
+    monkeypatch.setattr("sys.argv", ["phanos", "-s", "ses_inconnue", "-p", "x", str(tmp_path)])
+    with pytest.raises(SystemExit) as exc:
+        _cli.main()
+    assert exc.value.code == 1
+    assert "Session introuvable" in capsys.readouterr().err

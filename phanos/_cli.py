@@ -349,6 +349,11 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     project_dir = os.path.abspath(args.project_dir)
+    if not os.path.isdir(project_dir):
+        parser.error(f"dossier de projet introuvable : {args.project_dir}")
+    if args.session and PhanosEngine(project_dir=project_dir).store.load(args.session) is None:
+        print(f"Session introuvable : {args.session} (voir phanos --sessions)", file=sys.stderr)
+        raise SystemExit(1)
 
     if args.sessions:
         raise SystemExit(_sessions_cli(project_dir))
