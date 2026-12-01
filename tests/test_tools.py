@@ -531,3 +531,21 @@ def test_glob_dot_and_absolute_patterns(isolated_dirs):
     c = ctx(isolated_dirs)
     for pat in ("./*.py", str(isolated_dirs.resolve()) + "/*.py"):
         assert "a.py" in run(T._glob({"pattern": pat}, c)).output
+
+
+def test_webfetch_adds_https_to_bare_domains(isolated_dirs, monkeypatch):
+    import pytest
+
+    c = ctx(isolated_dirs)
+    seen = []
+
+    async def ask(permission, patterns, metadata):
+        seen.extend(patterns)
+        raise T.ToolError("stop")
+
+    c.ask = ask
+    with pytest.raises(T.ToolError, match="stop"):
+        run(T._webfetch({"url": "exemple.com/page"}, c))
+    assert seen == ["https://exemple.com/page"]
+    with pytest.raises(T.ToolError, match="http"):
+        run(T._webfetch({"url": "ftp://x"}, c))

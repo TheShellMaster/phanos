@@ -745,7 +745,10 @@ def _html_to_text(raw: str) -> str:
 
 
 async def _webfetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-    url = str(args.get("url") or "")
+    url = str(args.get("url") or "").strip()
+    # « exemple.com/page » sans protocole : on suppose https.
+    if url and "://" not in url and re.match(r"^[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?$", url):
+        url = "https://" + url
     if not url.startswith(("http://", "https://")):
         raise ToolError("L'URL doit commencer par http:// ou https://")
     fmt = str(args.get("format") or "text")
