@@ -174,7 +174,10 @@ def doctor() -> int:
     from phanos.engine.config import Config
     from phanos.engine.llm import ProviderRegistry
 
-    ok, warn, bad = "\033[32m✓\033[0m", "\033[33m!\033[0m", "\033[31m✗\033[0m"
+    if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
+        ok, warn, bad = "\033[32m✓\033[0m", "\033[33m!\033[0m", "\033[31m✗\033[0m"
+    else:
+        ok, warn, bad = "✓", "!", "✗"
     code = 0
     inst = detect_install()
     print(f"Phanos {__version__} · Python {sys.version.split()[0]} · installation {inst.describe()}")

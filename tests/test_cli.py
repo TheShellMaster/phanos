@@ -86,3 +86,18 @@ def test_read_header_hides_default_window():
     assert h("read", {"filePath": "a.py", "offset": 1, "limit": 200}) == ("Read", "a.py")
     assert h("read", {"filePath": "a.py", "offset": 50, "limit": 20}) == ("Read", "a.py (lignes 50–69)")
     assert h("read", {"filePath": "a.py", "offset": 50}) == ("Read", "a.py (dès la ligne 50)")
+
+
+def test_prompt_from_stdin_requires_text(monkeypatch, capsys):
+    import io
+
+    import pytest
+
+    from phanos import _cli
+
+    monkeypatch.setattr("sys.argv", ["phanos", "-p"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("   "))
+    with pytest.raises(SystemExit) as exc:
+        _cli.main()
+    assert exc.value.code == 2
+    assert "aucune invite" in capsys.readouterr().err

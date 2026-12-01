@@ -46,6 +46,7 @@ phanos -s ses_…        # reprendre une session précise
 
 ```sh
 phanos -p "corrige le test qui échoue"      # actions qui modifient le projet refusées
+cat erreur.log | phanos -p                   # invite lue sur l'entrée standard
 phanos -y -p "corrige le test qui échoue"   # tout autoriser (dossiers de confiance)
 ```
 

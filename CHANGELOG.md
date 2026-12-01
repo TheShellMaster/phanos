@@ -16,6 +16,7 @@
 - `phanos -p` : code de retour 1 si une action est refusée ; résumés d'outils lisibles.
 - Outil `glob` : `**/*.py` trouve aussi les fichiers à la racine (et `src/**/*.py` ceux de `src/`).
 - Outil `webfetch` : titre de page séparé, listes conservées, plus de « - » parasite venant de `<link>`.
+- `phanos -p` lit l'invite sur l'entrée standard (`echo … | phanos -p`) ; `phanos doctor` sans codes couleur hors terminal.
 
 ## 0.2.0 — 2026-12-01
 

@@ -83,8 +83,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-p",
         "--prompt",
+        nargs="?",
+        const="-",
         default=None,
-        help="Exécuter une invite unique en mode non-interactif avec affichage d'outils en temps réel",
+        help="Exécuter une invite unique sans interface (« - » ou rien : lue sur l'entrée standard)",
     )
     parser.add_argument(
         "-c",
@@ -356,6 +358,10 @@ def main() -> None:
     if args.models:
         raise SystemExit(asyncio.run(_list_models_cli(project_dir)))
 
+    if args.prompt == "-":
+        args.prompt = "" if sys.stdin.isatty() else sys.stdin.read().strip()
+        if not args.prompt:
+            parser.error("option -p/--prompt : aucune invite fournie (argument ou entrée standard)")
     if args.prompt:
         raise SystemExit(
             asyncio.run(
