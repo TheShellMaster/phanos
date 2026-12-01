@@ -30,6 +30,7 @@
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence. `phanos doctor` la signale aussi (code de sortie 1).
 - Permissions : `"Deny"` / `"DENY"` sont reconnus ; une valeur inconnue vaut `ask`.
 - `webfetch` : « Toujours » n'autorise que le site concerné, plus tout le réseau.
+- Sécurité : `phanos serve` refuse les requêtes venant d'un navigateur (en-tête `Origin`) et, sans jeton, tout `Host` non local (protection CSRF et DNS rebinding).
 - Sécurité : `phanos upgrade` (pip) et la vérification de mises à jour suivent la source réelle de l'installation (git…) au lieu d'un nom PyPI non réservé.
 - `phanos` et `phanos -p` : avertissement si le modèle demandé (`-m`) ou configuré est introuvable, au lieu d'en changer en silence.
 - Sécurité : lire, chercher ou lister hors du dossier du projet demande une autorisation (`external_directory`) ; `env` (qui affiche les clés d'API) n'est plus autorisé sans demande.

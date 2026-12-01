@@ -94,7 +94,16 @@ class PhanosServer:
                 pass
 
     def _authorize(self, headers: dict[str, str]) -> None:
+        # Un navigateur envoie toujours `Origin` sur une requête cross-origin : une page web
+        # ne doit jamais piloter l'agent (CSRF vers localhost).
+        if headers.get("origin"):
+            raise HttpError(403, "Requêtes depuis un navigateur refusées.")
         if not self.token:
+            # Sans jeton, seul un Host local est accepté (protection contre le DNS rebinding).
+            host = headers.get("host", "")
+            name = host.rsplit("]", 1)[0].lstrip("[") if host.startswith("[") else host.split(":", 1)[0]
+            if name not in ("127.0.0.1", "localhost", "::1"):
+                raise HttpError(403, "Hôte non local refusé (utilisez un jeton).")
             return
         given = headers.get("authorization", "").removeprefix("Bearer ").strip()
         if not hmac.compare_digest(given, self.token):

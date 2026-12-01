@@ -53,3 +53,26 @@ def test_http_and_token(isolated_dirs):
         server.close()
 
     asyncio.run(main())
+
+
+def test_browser_and_rebinding_requests_refused(isolated_dirs):
+    async def main():
+        srv = PhanosServer(str(isolated_dirs))
+        server = await asyncio.start_server(srv.handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+
+        async def get(extra):
+            r, w = await asyncio.open_connection("127.0.0.1", port)
+            w.write(f"GET /health HTTP/1.1\r\n{extra}\r\n".encode())
+            await w.drain()
+            data = await r.read()
+            w.close()
+            return int(data.split()[1])
+
+        assert await get(f"Host: 127.0.0.1:{port}\r\n") == 200
+        assert await get("Host: localhost\r\n") == 200
+        assert await get(f"Host: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\n") == 403
+        assert await get("Host: evil.example\r\n") == 403
+        server.close()
+
+    asyncio.run(main())
