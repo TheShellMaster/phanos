@@ -40,6 +40,7 @@
         <a href="#outils">Outils</a>
         <a href="#modeles">Modèles</a>
         <a href="#avatar">Avatar</a>
+        <a href="#clavier">Clavier</a>
         <a href="#install">Installer</a>
       </div>
     </nav>
@@ -72,7 +73,7 @@
             <p class="h-term__line"><span class="t-acc">›</span> le test de slugify échoue, corrige-le</p>
             <p class="h-term__line t-mute">✻ Réflexion…</p>
             <p class="h-term__line"><span class="t-ok">●</span> <b>Bash</b>(pytest -q)<br><span class="t-mute">  ⎿ 1 failed, 41 passed</span></p>
-            <p class="h-term__line"><span class="t-ok">●</span> <b>Read</b>(src/utils.py)<br><span class="t-mute">  ⎿ 128 lignes</span></p>
+            <p class="h-term__line"><span class="t-ok">●</span> <b>Read</b>(src/utils.py)<br><span class="t-mute">  ⎿ 128 lignes lues</span></p>
             <p class="h-term__line"><span class="t-ok">●</span> <b>Update</b>(src/utils.py)<br><span class="t-mute">  ⎿ </span><span class="t-del">- return s.strip</span><br><span class="t-mute">    </span><span class="t-add">+ return s.strip()</span></p>
             <p class="h-term__line"><span class="t-ok">●</span> <b>Bash</b>(pytest -q)<br><span class="t-mute">  ⎿ 42 passed</span></p>
             <p class="h-term__line">La fonction renvoyait la méthode au lieu de l'appeler. C'est corrigé et les 42 tests passent.<span class="h-cursor" aria-hidden="true"></span></p>
@@ -188,9 +189,31 @@
     </section>
 
     <!-- Installer -->
+    <section class="h-section h-section--alt" id="clavier" aria-labelledby="titre-clavier">
+      <div class="h-wrap">
+        <p class="h-eyebrow mono reveal">05 · Au clavier</p>
+        <h2 id="titre-clavier" class="h-h2 reveal">Tout se fait sans quitter le clavier.</h2>
+        <div class="h-keys reveal">
+            <div class="h-key"><kbd>Entrée</kbd><span>Envoyer la demande</span></div>
+            <div class="h-key"><kbd>Tab</kbd><span>Basculer entre l'agent build et l'agent plan</span></div>
+            <div class="h-key"><kbd>Échap</kbd><span>Interrompre la génération</span></div>
+            <div class="h-key"><kbd>ctrl+z</kbd><span>Annuler la dernière demande et ses fichiers</span></div>
+            <div class="h-key"><kbd>ctrl+o</kbd><span>Déplier le détail des outils</span></div>
+            <div class="h-key"><kbd>ctrl+b</kbd><span>Afficher ou masquer le panneau latéral</span></div>
+            <div class="h-key"><kbd>ctrl+n</kbd><span>Nouvelle session</span></div>
+            <div class="h-key"><kbd>F2</kbd><span>Choisir un modèle</span></div>
+            <div class="h-key"><kbd>F3</kbd><span>Sessions</span></div>
+            <div class="h-key"><kbd>F4</kbd><span>Écrire dans votre éditeur</span></div>
+            <div class="h-key"><kbd>@fichier</kbd><span>Joindre un fichier ou un dossier</span></div>
+            <div class="h-key"><kbd>!commande</kbd><span>Lancer une commande shell</span></div>
+            <div class="h-key"><kbd>/</kbd><span>Liste des commandes</span></div>
+        </div>
+      </div>
+    </section>
+
     <section class="h-section" id="install" aria-labelledby="titre-install">
       <div class="h-wrap">
-        <p class="h-eyebrow mono reveal">05 · Installer</p>
+        <p class="h-eyebrow mono reveal">06 · Installer</p>
         <h2 id="titre-install" class="h-h2 reveal">Une commande, puis <code>phanos</code>.</h2>
         <p class="h-sub reveal">Phanos est un outil Python (3.11 ou plus) installé depuis son dépôt git. Ensuite, <code>phanos upgrade</code> le tient à jour et <code>phanos doctor</code> vérifie l'installation.</p>
         <div class="h-install reveal">
