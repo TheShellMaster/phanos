@@ -246,9 +246,9 @@ class PermissionModal(ModalScreen[str]):
     """Interactive permission confirmation modal for sensitive tool calls."""
 
     BINDINGS = [
-        Binding("y", "allow_once", "Autoriser (1x)", show=True),
-        Binding("a", "allow_always", "Toujours autoriser", show=True),
-        Binding("n", "reject", "Refuser", show=True),
+        Binding("o,y,enter", "allow_once", "Oui (1x)", show=True),
+        Binding("t,a", "allow_always", "Toujours", show=True),
+        Binding("n", "reject", "Non", show=True),
         Binding("escape", "reject", "Refuser", show=False),
     ]
 
@@ -264,9 +264,9 @@ class PermissionModal(ModalScreen[str]):
             yield Label(f"🛡 Autorisation requise : {perm_type}", id="modal-title")
             yield Label(f"Cible / commande : {pat_str}", id="modal-subtitle")
             with Horizontal(id="modal-buttons"):
-                yield Button("Autoriser (y)", id="btn-once", variant="success")
-                yield Button("Toujours (a)", id="btn-always", variant="warning")
-                yield Button("Refuser (n)", id="btn-reject", variant="error")
+                yield Button("Oui (o)", id="btn-once", variant="success")
+                yield Button("Toujours (t)", id="btn-always", variant="warning")
+                yield Button("Non (n)", id="btn-reject", variant="error")
 
     @on(Button.Pressed, "#btn-once")
     def action_allow_once(self) -> None:
