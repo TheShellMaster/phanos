@@ -273,6 +273,19 @@ class PhanosApp(App[None]):
                     self.current_model = ModelEntry(provider_id=pid, provider_name=pid, model_id=mid, display_name=mid)
             else:
                 self.current_model = self.catalog.get_default_model()
+            model_warning = ""
+            if self._requested_model and self.catalog.find_model(self._requested_model) is None:
+                if "/" not in self._requested_model:
+                    model_warning = (
+                        f"⚠ Modèle « {self._requested_model} » introuvable : {self.current_model.full_id} utilisé."
+                    )
+            elif (
+                not self._requested_model
+                and self.catalog.providers
+                and self.catalog.preferred
+                and self.catalog.find_model(self.catalog.preferred) is None
+            ):
+                model_warning = f"⚠ Modèle configuré « {self.catalog.preferred} » indisponible : {self.current_model.full_id} utilisé."
 
             if self._requested_session_id:
                 self.session_id = self._requested_session_id
@@ -290,6 +303,8 @@ class PhanosApp(App[None]):
             self._sync_banner_and_footer()
             self._sse_task = asyncio.create_task(self._consume_sse_events())
             self._update_task = asyncio.create_task(self._notify_update())
+            if model_warning:
+                self._append_system_notice(model_warning)
             if not self.catalog.providers:
                 self._append_system_notice(
                     "⚠ Aucun provider détecté. Ajoutez une clé (OPENROUTER_API_KEY, GROQ_API_KEY…) dans ~/.env "
