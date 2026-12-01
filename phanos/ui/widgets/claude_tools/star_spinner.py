@@ -14,19 +14,19 @@ from textual.widgets import Static
 STAR_FRAMES: tuple[str, ...] = ("·", "✢", "✳", "✶", "✻", "✽", "✶", "✳", "✢")
 
 ACTION_VERBS: tuple[str, ...] = (
-    "Channelling…",
-    "Forging…",
-    "Igniting…",
-    "Cogitating…",
-    "Synthesizing…",
-    "Rising from the ashes…",
-    "Crystallizing…",
-    "Tempering…",
+    "Canalisation…",
+    "Forge…",
+    "Embrasement…",
+    "Cogitation…",
+    "Synthèse…",
+    "Renaissance des cendres…",
+    "Cristallisation…",
+    "Trempe…",
 )
 
 
 class ClaudeStarSpinner(Static):
-    """Animated status line replicating Claude Code's `✻ Verb… (esc to interrupt · Xs · ↓ Y tokens)`."""
+    """Animated status line `✻ Verbe… (esc pour interrompre · Xs · ↓ Y tokens)`."""
 
     active: reactive[bool] = reactive(False)
     tokens_count: reactive[int] = reactive(0)

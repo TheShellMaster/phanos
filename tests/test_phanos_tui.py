@@ -85,11 +85,11 @@ class TestPhanosTUI(unittest.IsolatedAsyncioTestCase):
 
             # 4. Verify ClaudeStarSpinner
             spinner = app.query_one("#claude-spinner", ClaudeStarSpinner)
-            spinner.start("Forging…")
+            spinner.start("Forge…")
             spinner.tokens_count = 128
             spinner._tick()
             spin_txt = str(spinner.render())
-            self.assertIn("Forging…", spin_txt)
+            self.assertIn("Forge…", spin_txt)
             self.assertIn("esc pour interrompre", spin_txt)
             self.assertIn("128 tokens", spin_txt)
             spinner.stop()
