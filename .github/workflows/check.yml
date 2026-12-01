@@ -10,13 +10,17 @@ jobs:
           python3 - <<'PY'
           import re, pathlib, sys
           bad = []
+          ids = {p.name: set(re.findall(r'id="([^"]+)"', p.read_text(encoding="utf-8"))) for p in pathlib.Path(".").glob("*.html")}
           for page in pathlib.Path(".").glob("*.html"):
               html = page.read_text(encoding="utf-8")
               for ref in re.findall(r'(?:src|href)="([^"#?]+)', html):
                   if re.match(r"(https?:|mailto:|data:|//)", ref):
                       continue
-                  if not pathlib.Path(ref).exists():
+                  if not pathlib.Path(ref.lstrip("/") or "index.html").exists():
                       bad.append(f"{page}: {ref}")
+              for target, anchor in re.findall(r'href="/?([\w-]*\.html)?#([^"]+)"', html):
+                  if anchor not in ids.get(target or page.name, ()):
+                      bad.append(f"{page}: ancre #{anchor} absente de {target or page.name}")
               if "<script>" in html:
                   bad.append(f"{page}: script inline interdit par la CSP")
           print("\n".join(bad) or "OK")
