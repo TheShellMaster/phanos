@@ -133,3 +133,27 @@ def test_read_past_end_and_write_on_dir(isolated_dirs):
 
     with pytest.raises(T.ToolError, match="dossier"):
         run(T._write({"filePath": "d", "content": "x"}, c))
+
+
+def test_read_outside_project_asks(isolated_dirs, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("dehors") / "secret.txt"
+    outside.write_text("clé\n")
+    asked = []
+
+    async def ask(perm, patterns, _meta):
+        asked.append((perm, patterns))
+
+    c = ctx(isolated_dirs)
+    c.ask = ask
+    (isolated_dirs / "a.txt").write_text("x\n")
+    run(T._read({"filePath": "a.txt"}, c))
+    assert asked == []
+    run(T._read({"filePath": str(outside)}, c))
+    assert asked == [("external_directory", [f"{outside.parent}/*"])]
+
+
+def test_env_not_auto_allowed():
+    from phanos.engine.permission import DEFAULTS
+
+    assert DEFAULTS["bash"].get("env") is None
+    assert DEFAULTS["external_directory"] == "ask"

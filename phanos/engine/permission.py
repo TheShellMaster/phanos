@@ -39,7 +39,6 @@ SAFE_BASH = [
     "du -sh*",
     "uname*",
     "date",
-    "env",
     "python --version",
     "python3 --version",
     "node --version",
@@ -57,6 +56,7 @@ DEFAULTS: dict[str, Any] = {
     "task": "allow",
     "edit": "ask",
     "webfetch": "ask",
+    "external_directory": "ask",
     "doom_loop": "ask",
     "bash": {**{p: "allow" for p in SAFE_BASH}, "*": "ask"},
 }

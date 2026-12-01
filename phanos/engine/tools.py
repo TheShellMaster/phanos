@@ -77,6 +77,14 @@ class ToolContext:
             p = Path(self.project_dir) / p
         return p.resolve()
 
+    async def guard_external(self, path: Path) -> None:
+        """Demande l'autorisation avant de lire hors du dossier du projet."""
+        base = Path(self.project_dir).resolve()
+        if path == base or base in path.parents:
+            return
+        folder = path if path.is_dir() else path.parent
+        await self.ask("external_directory", [f"{folder}/*"], {"filePath": str(path)})
+
 
 @dataclass
 class Tool:
@@ -179,6 +187,7 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 # ---------------------------------------------------------------------------- read
 async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
+    await ctx.guard_external(path)
     if not path.exists():
         siblings = [p.name for p in path.parent.iterdir()] if path.parent.is_dir() else []
         close = difflib.get_close_matches(path.name, siblings, n=3)
@@ -390,6 +399,7 @@ def _walk(root: Path):
 async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     pattern = str(args.get("pattern") or "")
     root = ctx.resolve(str(args.get("path") or "."))
+    await ctx.guard_external(root)
     if not pattern:
         raise ToolError("Le paramètre `pattern` est requis.")
 
@@ -425,6 +435,7 @@ async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     pattern = str(args.get("pattern") or "")
     root = ctx.resolve(str(args.get("path") or "."))
+    await ctx.guard_external(root)
     include = str(args.get("include") or "")
     if not pattern:
         raise ToolError("Le paramètre `pattern` est requis.")
@@ -472,6 +483,7 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
 async def _list(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     root = ctx.resolve(str(args.get("path") or "."))
+    await ctx.guard_external(root)
     if not root.is_dir():
         raise ToolError(f"Dossier introuvable : {root}")
     extra_ignore = [str(x) for x in (args.get("ignore") or [])]
