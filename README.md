@@ -80,9 +80,10 @@ bifurquer dans une nouvelle session, exporter.
 
 ### Commandes
 
-`/model` `/models` `/free` `/agent` `/provider` `/connect` · `/new` `/sessions` `/resume` `/rename`
-`/fork` `/clear` · `/undo` `/redo` `/compact` · `/copy` `/export` · `/todo` `/details` `/status`
-`/init` `/editor` `/help` `/exit`
+`/model` `/models` `/free` `/agent` `/agents` `/hooks` `/mcp` `/provider` `/connect` · `/new` `/sessions`
+`/resume` `/rename` `/fork` `/clear` · `/undo` `/redo` `/compact` · `/copy` `/export` · `/todo` `/details`
+`/status` `/usage` `/cost` `/context` `/permissions` `/config` `/review` `/memory` `/doctor` · `/init`
+`/editor` `/help` `/exit`
 
 ### Annuler sans risque
 
@@ -101,6 +102,51 @@ description: Lancer les tests et corriger
 ---
 Lance les tests de $ARGUMENTS et corrige les échecs.
 ```
+
+## Agents et sous-agents
+
+Phanos fournit quatre agents intégrés : **build** (lit et modifie), **plan** (lecture seule),
+et les sous-agents **general** et **explore**. `Tab` bascule entre build et plan ; `/agent nom`
+choisit un agent principal, `/agents` liste tout.
+
+Un agent personnalisé est un fichier Markdown dans `.phanos/agents/`, `.claude/agents/`,
+`.opencode/agent/` ou `~/.config/phanos/agents/` :
+
+```markdown
+---
+description: Relit le code et signale les défauts
+mode: subagent            # primary | subagent | all (subagent par défaut)
+tools: read, grep, glob   # ou liste YAML, ou dict opencode (read: true)
+max_steps: 20
+temperature: 0.2
+---
+Vous êtes un relecteur exigeant…
+```
+
+Le corps devient les instructions de l'agent. Un sous-agent sans aucun outil d'écriture est
+automatiquement en lecture seule. Les sous-agents sont lançables par l'agent principal via l'outil
+`task`. Les agents intégrés ne peuvent pas être remplacés.
+
+## Hooks
+
+Des commandes shell déclenchées par les événements du moteur, au format Claude Code, déclarées sous
+la clé `hooks` de `~/.config/phanos/config.json` uniquement (un dépôt cloné ne peut donc rien exécuter
+à l'ouverture). `/hooks` liste ceux qui sont configurés.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [{"matcher": "bash|edit", "hooks": [{"type": "command", "command": "./verif.sh"}]}],
+    "PostToolUse": [{"matcher": "edit", "hooks": [{"type": "command", "command": "ruff format -q ."}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "journal.sh"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "notify-send Phanos 'Tour terminé'"}]}]
+  }
+}
+```
+
+La commande reçoit un objet JSON sur l'entrée standard (`hook_event_name`, `cwd`, `session_id`,
+`tool_name`, `tool_input`, `tool_response`, `prompt` selon l'événement). Un code de sortie 2 bloque
+l'action et transmet la sortie d'erreur au modèle ; tout autre code est informatif.
 
 ## Serveurs MCP
 
@@ -193,4 +239,4 @@ uv venv && uv pip install -e ".[dev]"
 | `phanos/server.py` | API HTTP locale |
 | `phanos/lifecycle.py` | mises à jour, désinstallation, diagnostic |
 
-Limites connues : pas encore de serveurs MCP ni de LSP.
+Limites connues : pas encore de LSP ; les ressources et prompts MCP ne sont pas exposés (outils seuls).

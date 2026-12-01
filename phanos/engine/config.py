@@ -75,6 +75,7 @@ _TYPED_KEYS = (
     ("model", str, "texte"),
     ("permission", dict, "objet {…}"),
     ("provider", dict, "objet {…}"),
+    ("hooks", dict, "objet {…}"),
 )
 
 
@@ -123,9 +124,9 @@ def _untrusted_project_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """Un dépôt cloné ne doit ni s'accorder des permissions ni rediriger les clés d'API.
 
     `.phanos/config.json` peut donc durcir les permissions et choisir un modèle,
-    mais pas déclarer de `provider` ni autoriser (`allow`) une action.
+    mais pas déclarer de `provider`, de `hooks` (commandes shell) ni autoriser (`allow`) une action.
     """
-    cfg = {k: v for k, v in cfg.items() if k != "provider"}
+    cfg = {k: v for k, v in cfg.items() if k not in ("provider", "hooks")}
     perms = cfg.get("permission")
     if isinstance(perms, dict):
         cleaned = {k: r for k, v in perms.items() if (r := _tighten_only(v)) is not None}

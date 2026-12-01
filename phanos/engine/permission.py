@@ -197,9 +197,9 @@ _HARMLESS_REDIRECT = re.compile(r"\s+(2>\s*/dev/null|2>&1|>\s*/dev/null)(?=\s|$)
 
 
 class PermissionPolicy:
-    def __init__(self, user_rules: dict[str, Any], agent: str = "build") -> None:
+    def __init__(self, user_rules: dict[str, Any], agent: str = "build", read_only: bool = False) -> None:
         self.rules: dict[str, dict[str, Action]] = {k: _as_table(v) for k, v in DEFAULTS.items()}
-        if agent == "plan":
+        if agent == "plan" or read_only:
             for k, v in PLAN_OVERRIDES.items():
                 self.rules[k] = _as_table(v)
         for k, v in user_rules.items():

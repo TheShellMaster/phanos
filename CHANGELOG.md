@@ -3,6 +3,15 @@
 ## Non publié
 
 ### Ajouté
+- Agents personnalisés : fichiers Markdown de `.phanos/agents/`, `.claude/agents/`, `.opencode/agent/`
+  ou `~/.config/phanos/agents/` (en-tête `description`, `mode`, `tools`, `max_steps`, `temperature` ;
+  formats de `tools` en ligne, liste YAML ou dict opencode). Un sous-agent sans outil d'écriture est en
+  lecture seule ; l'outil `task` ne propose que les sous-agents disponibles. `/agents` les liste,
+  `/agent nom` change d'agent principal. Les agents intégrés ne sont jamais remplacés.
+- Hooks : commandes shell déclenchées par les événements `PreToolUse`, `PostToolUse`, `UserPromptSubmit`
+  et `Stop`, au format Claude Code, lues depuis `~/.config/phanos/config.json` seulement (un dépôt cloné
+  n'exécute rien). Code de sortie 2 : l'action est bloquée et l'erreur transmise au modèle ; un `matcher`
+  (regex) cible les outils ; JSON de contexte sur l'entrée standard. `/hooks` les liste.
 - Serveurs MCP réels : stdio et HTTP « streamable » (réponses JSON ou SSE, session), formats `mcpServers`
   (Claude Code) et `mcp` (opencode), `.mcp.json` de projet soumis à `/mcp approve`, accord demandé avant chaque
   outil (`permission.mcp`), `/mcp`, `/mcp restart`. Auparavant `/mcp` n'affichait qu'une liste vide.

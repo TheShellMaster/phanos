@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
+import dataclasses
 import json
 import os
 import re
@@ -26,7 +28,9 @@ from pathlib import Path
 from typing import Any
 
 from phanos import __version__
+from phanos.engine.agents import is_primary, is_read_only, is_subagent, load_agents
 from phanos.engine.config import Config, _read_json, config_dir, data_dir
+from phanos.engine.hooks import HookRunner
 from phanos.engine.llm import LLMError, ProviderRegistry, usage_cost
 from phanos.engine.mcp import McpError, McpManager
 from phanos.engine.permission import PermissionPolicy
@@ -40,8 +44,13 @@ from phanos.engine.prompt import (
 from phanos.engine.snapshot import Snapshots, prune_orphans
 from phanos.engine.tools import TOOLS, PermissionDenied, ToolContext, ToolError, ToolResult
 
-# Agents qui reçoivent les outils MCP (pas « plan », en lecture seule).
-MCP_AGENTS = ("build", "general")
+
+def _mcp_allowed(agent: AgentSpec) -> bool:
+    """Outils MCP : build, general et agents personnalisés capables d'écrire ; jamais plan ni explore."""
+    if agent.name in AGENTS:
+        return agent.name in ("build", "general")
+    return not is_read_only(agent)
+
 
 DOOM_LOOP_THRESHOLD = 3
 COMPACT_RATIO = 0.75
@@ -166,6 +175,8 @@ class PhanosEngine:
         self.registry = ProviderRegistry(self.config)
         # Seule la configuration utilisateur peut lancer des serveurs MCP ; ceux du projet attendent /mcp approve.
         self.mcp = McpManager(_read_json(config_dir() / "config.json"), str(self.project_dir))
+        # Les hooks exécutent des commandes shell : configuration utilisateur uniquement.
+        self.hooks = HookRunner(_read_json(config_dir() / "config.json"), str(self.project_dir))
         self.store = SessionStore()
         self.snap = Snapshots(self.project_dir)
         with contextlib.suppress(OSError):
@@ -457,8 +468,25 @@ class PhanosEngine:
                 out += ["<details><summary>Résultat</summary>", "", "```", body, "```", "", "</details>", ""]
         return "\n".join(out)
 
+    def agents(self) -> dict[str, AgentSpec]:
+        """Agents intégrés et agents personnalisés (relus à chaque appel : édition à chaud)."""
+        return load_agents(self.project_dir)
+
+    def _tool_schema(self, name: str) -> dict[str, Any]:
+        """Schéma d'un outil ; pour `task`, l'énumération reflète les sous-agents disponibles."""
+        schema = TOOLS[name].schema()
+        if name != "task":
+            return schema
+        subs = {n: s for n, s in self.agents().items() if is_subagent(s)}
+        schema = copy.deepcopy(schema)
+        fn = schema["function"]
+        fn["parameters"]["properties"]["subagent_type"]["enum"] = list(subs)
+        fn["description"] += " Sous-agents : " + " ; ".join(f"{n} ({s.description})" for n, s in subs.items())
+        return schema
+
     def set_agent(self, session_id: str, agent: str) -> None:
-        if agent in AGENTS and AGENTS[agent].mode == "primary":
+        spec = self.agents().get(agent)
+        if spec is not None and is_primary(spec):
             self._session(session_id).agent = agent
             self._policies.pop(session_id, None)
 
@@ -500,12 +528,22 @@ class PhanosEngine:
     # ------------------------------------------------------------------ boucle
     def _policy(self, session: Session) -> PermissionPolicy:
         if session.id not in self._policies:
-            self._policies[session.id] = PermissionPolicy(self.config.permission_rules(), session.agent)
+            spec = self.agents().get(session.agent)
+            read_only = session.agent not in AGENTS and spec is not None and is_read_only(spec)
+            self._policies[session.id] = PermissionPolicy(self.config.permission_rules(), session.agent, read_only)
         return self._policies[session.id]
 
     async def _run_prompt(self, session: Session, text: str, provider_id: str, model_id: str) -> None:
         sid = session.id
         self.publish("session.status", {"sessionID": sid, "status": {"type": "busy"}})
+        if self.hooks.has("UserPromptSubmit"):
+            outcome = await self.hooks.run("UserPromptSubmit", {"session_id": sid, "prompt": text})
+            if outcome.blocked or outcome.message:
+                prefix = "Demande bloquée par un hook" if outcome.blocked else "Hook UserPromptSubmit"
+                self.publish("session.notice", {"sessionID": sid, "message": f"{prefix} : {outcome.message}"})
+            if outcome.blocked:
+                self.publish("session.status", {"sessionID": sid, "status": {"type": "idle"}})
+                return
         user_id = _id("msg")
         self.publish("message.updated", {"info": {"id": user_id, "sessionID": sid, "role": "user"}})
         turn = len(self._user_positions(session))
@@ -530,13 +568,17 @@ class PhanosEngine:
         try:
             await self._loop(
                 session,
-                AGENTS.get(session.agent, AGENTS["build"]),
+                self.agents().get(session.agent, AGENTS["build"]),
                 session.messages,
                 provider_id,
                 model_id,
                 self._aborts[sid],
                 emit=True,
             )
+            if self.hooks.has("Stop"):
+                outcome = await self.hooks.run("Stop", {"session_id": sid})
+                if outcome.message:
+                    self.publish("session.notice", {"sessionID": sid, "message": f"Hook Stop : {outcome.message}"})
         except asyncio.CancelledError:
             pass
         except Exception as exc:  # erreur fournisseur ou interne : on l'affiche, la session reste utilisable
@@ -568,8 +610,8 @@ class PhanosEngine:
     ) -> str:
         """Boucle agent. Renvoie le dernier texte de l'assistant (utile aux sous-agents)."""
         sid = session.id
-        tools = [TOOLS[n].schema() for n in agent.tools if n in TOOLS]
-        if agent.name in MCP_AGENTS:
+        tools = [self._tool_schema(n) for n in agent.tools if n in TOOLS]
+        if _mcp_allowed(agent):
             await self.mcp.ensure_started()
             tools += [
                 {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}}
@@ -818,8 +860,10 @@ class PhanosEngine:
             push()
 
         async def run_subagent(sub: str, description: str, prompt: str) -> str:
-            spec = AGENTS.get(sub) if AGENTS.get(sub, AGENTS["general"]).mode == "subagent" else None
-            spec = spec or AGENTS["general"]
+            found = self.agents().get(sub)
+            spec = found if found is not None and is_subagent(found) else AGENTS["general"]
+            # Pas de sous-agent imbriqué : un agent personnalisé ne relance pas `task`.
+            spec = dataclasses.replace(spec, tools=tuple(t for t in spec.tools if t != "task"))
             child = Session(_id("ses"), self.project_dir, description)
             child.read_files = set()
             steps: list[str] = []
@@ -856,13 +900,19 @@ class PhanosEngine:
         try:
             if bad_json:
                 raise ToolError("Arguments JSON invalides : renvoyez un objet JSON valide.")
-            remote = self.mcp.find(name) if agent.name in MCP_AGENTS and name not in TOOLS else None
+            remote = self.mcp.find(name) if _mcp_allowed(agent) and name not in TOOLS else None
             if remote is None and (name not in agent.tools or name not in TOOLS):
                 raise ToolError(f"Outil inconnu ou indisponible pour l'agent {agent.name} : {name}")
             signature = name + json.dumps(args, sort_keys=True)
             recent_calls.append(signature)
             if recent_calls[-DOOM_LOOP_THRESHOLD:] == [signature] * DOOM_LOOP_THRESHOLD:
                 await ask("doom_loop", [name], {"tool": name, "input": args})
+            if self.hooks.has("PreToolUse"):
+                outcome = await self.hooks.run(
+                    "PreToolUse", {"session_id": sid, "tool_name": name, "tool_input": args}, target=name
+                )
+                if outcome.blocked:
+                    raise ToolError(f"Bloqué par un hook : {outcome.message}")
             if remote is not None:
                 server, mtool = remote
                 await ask("mcp", [name], {"tool": name, "server": server.spec.name, "input": args})
@@ -875,6 +925,18 @@ class PhanosEngine:
                 result = ToolResult(output=text[:30_000], title=f"{server.spec.name} · {mtool.remote_name}")
             else:
                 result = await TOOLS[name].run(args, ctx)
+            if self.hooks.has("PostToolUse"):
+                outcome = await self.hooks.run(
+                    "PostToolUse",
+                    {"session_id": sid, "tool_name": name, "tool_input": args, "tool_response": result.output},
+                    target=name,
+                )
+                if outcome.message:
+                    result = ToolResult(
+                        output=f"{result.output}\n\n[hook PostToolUse] {outcome.message}",
+                        title=result.title,
+                        metadata=result.metadata,
+                    )
             state.update(
                 status="completed",
                 output=result.output,

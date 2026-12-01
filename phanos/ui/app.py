@@ -37,6 +37,8 @@ SLASH_COMMANDS = [
     "/models",
     "/free",
     "/agent",
+    "/agents",
+    "/hooks",
     "/todo",
     "/provider",
     "/connect",
@@ -73,7 +75,9 @@ SLASH_HELP = {
     "/model": "Choisir le modèle",
     "/models": "Lister les modèles",
     "/free": "Modèles gratuits",
-    "/agent": "Basculer build ⇄ plan",
+    "/agent": "Changer d'agent principal (build, plan, personnalisés)",
+    "/agents": "Lister les agents et sous-agents",
+    "/hooks": "Lister les hooks configurés (commandes déclenchées par les événements)",
     "/todo": "Voir la liste de tâches",
     "/provider": "Ajouter une clé API",
     "/connect": "Connecter un provider",
@@ -245,7 +249,7 @@ class PhanosApp(App[None]):
         Binding("ctrl+b", "toggle_sidebar", "Panneau", show=True),
         Binding("f4", "open_editor", "Éditeur", show=True),
         Binding("ctrl+z", "undo", "Annuler", show=False),
-        Binding("tab", "toggle_agent", "build/plan", show=True, priority=True),
+        Binding("tab", "toggle_agent", "agent", show=True, priority=True),
         Binding("ctrl+c", "quit_or_interrupt", "Quitter", show=True),
     ]
 
@@ -475,7 +479,8 @@ class PhanosApp(App[None]):
         if self.current_model.is_promo_free:
             txt.append("(gratuit) ", style="bold #7EC699")
         agent = self._agent_name()
-        txt.append(f"│ {agent} ", style="bold #66D9EF" if agent == "plan" else "bold #FFC247")
+        colour = {"build": "bold #FFC247", "plan": "bold #66D9EF"}.get(agent, "bold #C792EA")
+        txt.append(f"│ {agent} ", style=colour)
         txt.append("│ ", style="#5E584F")
         txt.append("ctrl+o", style="bold #CFC1AE")
         txt.append(" détails outils · ", style="#8E8474")
@@ -632,13 +637,13 @@ class PhanosApp(App[None]):
                 if found is not None:
                     self.current_model = found
                     self._sync_banner_and_footer()
-                    self._append_system_notice(f"✦ Modèle actif changé vers : {found.full_id} [{found.badge}]")
+                    self._append_system_notice(f"Modèle actif changé vers : {found.full_id} [{found.badge}]")
                 elif "/" in arg:
                     pid, mid = arg.split("/", 1)
                     self.current_model = ModelEntry(provider_id=pid, provider_name=pid, model_id=mid, display_name=mid)
                     self.client.remember_model(self.current_model.full_id)
                     self._sync_banner_and_footer()
-                    self._append_system_notice(f"✦ Modèle actif changé vers : {self.current_model.full_id}")
+                    self._append_system_notice(f"Modèle actif changé vers : {self.current_model.full_id}")
                 else:
                     self._append_system_notice(
                         f"Modèle '{arg}' introuvable. Utilisez `/model` pour ouvrir le sélecteur.",
@@ -653,12 +658,38 @@ class PhanosApp(App[None]):
             return
 
         if cmd == "/agent":
-            if arg in ("build", "plan"):
-                self.client.set_agent(self.session_id, arg)
-                self._sync_banner_and_footer()
-                self._append_system_notice(f"✦ Agent actif : {arg}")
-            else:
+            if not arg:
                 self.action_toggle_agent()
+                return
+            primaries = self._primary_agents()
+            if arg not in primaries:
+                known = ", ".join(primaries)
+                self._append_system_notice(f"Agent principal inconnu : {arg}. Disponibles : {known}. Voir /agents.")
+                return
+            if not self.session_id or self.is_busy:
+                self._append_system_notice("Impossible de changer d'agent pendant une génération.")
+                return
+            self.client.set_agent(self.session_id, arg)
+            self._sync_banner_and_footer()
+            self._append_system_notice(f"Agent actif : {self._agent_label(arg)}")
+            return
+
+        if cmd == "/agents":
+            self._append_system_notice(self._agents_report())
+            return
+
+        if cmd == "/hooks":
+            from phanos.engine.config import config_dir
+
+            rows = self.client.hooks.describe()
+            if not rows:
+                self._append_system_notice(
+                    f"Aucun hook configuré. Déclarez-les sous la clé « hooks » de {config_dir()}/config.json "
+                    "(PreToolUse, PostToolUse, UserPromptSubmit, Stop)."
+                )
+                return
+            lines = [f"  • {event:<16} {matcher:<12} {command}" for event, matcher, command in rows]
+            self._append_system_notice("Hooks configurés :\n" + "\n".join(lines))
             return
 
         if cmd == "/todo":
@@ -738,7 +769,9 @@ class PhanosApp(App[None]):
                 f"  • Projet      : {proj} ({'présent' if proj.exists() else 'absent'}, ne peut que durcir)\n"
                 f"  • Clés API    : ~/.env ou /provider\n"
                 f"  • Instructions: AGENTS.md du projet (/init pour le créer)\n"
-                "  Champs utiles : model, permission{bash,edit,…}, mcp, provider"
+                f"  • Agents      : .phanos/agents/, .claude/agents/, {config_dir()}/agents/ (/agents)\n"
+                "  • Hooks       : clé hooks (PreToolUse, PostToolUse, UserPromptSubmit, Stop)\n"
+                "  Champs utiles : model, permission{bash,edit,…}, mcp, hooks, provider"
             )
             return
         if cmd == "/compact":
@@ -772,7 +805,9 @@ class PhanosApp(App[None]):
                 "Commandes Phanos CLI :\n"
                 "  • /model [id]   : Choisir parmi tous les modèles découverts\n"
                 "  • /free         : Afficher uniquement les modèles gratuits\n"
-                "  • /agent [nom]  : Basculer entre build (modifie) et plan (lecture seule) · [tab]\n"
+                "  • /agent [nom]  : Changer d'agent principal (build, plan, personnalisés) · [tab]\n"
+                "  • /agents       : Lister les agents et sous-agents (.phanos/agents/*.md)\n"
+                "  • /hooks        : Lister les hooks (commandes déclenchées par les événements)\n"
                 "  • /todo         : Afficher la liste de tâches de l'agent\n"
                 "  • /provider     : Connecter une clé API ou ajouter un serveur OpenAI-compatible (avec /models)\n"
                 "  • /new, /clear  : Démarrer une nouvelle session propre\n"
@@ -943,9 +978,14 @@ class PhanosApp(App[None]):
         return "\n".join(lines)
 
     def _permissions_report(self) -> str:
+        from phanos.engine.agents import is_read_only
         from phanos.engine.permission import PermissionPolicy
+        from phanos.engine.prompt import AGENTS
 
-        pol = PermissionPolicy(self.client.config.permission_rules(), self._agent_name())
+        name = self._agent_name()
+        spec = self.client.agents().get(name)
+        read_only = name not in AGENTS and spec is not None and is_read_only(spec)
+        pol = PermissionPolicy(self.client.config.permission_rules(), name, read_only)
         icon = {"allow": "✓", "ask": "?", "deny": "✗"}
         lines = [f"Permissions (agent {self._agent_name()})"]
         for perm, table in pol.rules.items():
@@ -1187,7 +1227,7 @@ class PhanosApp(App[None]):
                 self.current_model = selected
                 self.client.remember_model(selected.full_id)
                 self._sync_banner_and_footer()
-                self._append_system_notice(f"✦ Modèle sélectionné : {selected.full_id} ({selected.badge})")
+                self._append_system_notice(f"Modèle sélectionné : {selected.full_id} ({selected.badge})")
             self.query_one("#prompt-input", Input).focus()
 
         self.push_screen(
@@ -1238,7 +1278,7 @@ class PhanosApp(App[None]):
         self._turns = 0
         self._redo_stack.clear()
         self._set_busy_state(False)
-        self._append_system_notice(f"✦ Nouvelle session initialisée ({self.session_id})")
+        self._append_system_notice(f"Nouvelle session initialisée ({self.session_id})")
 
     async def action_interrupt_generation(self) -> None:
         """Interrupt active generation when `esc` is pressed."""
@@ -1350,7 +1390,7 @@ class PhanosApp(App[None]):
 
             elif etype == "session.compacted":
                 if props.get("sessionID") == self.session_id:
-                    self._append_system_notice("✦ Contexte compacté : l'historique ancien a été résumé.")
+                    self._append_system_notice("Contexte compacté : l'historique ancien a été résumé.")
 
             elif etype == "permission.asked":
                 if props.get("sessionID") != self.session_id:
@@ -1447,11 +1487,49 @@ class PhanosApp(App[None]):
             return
         if not self.session_id or self.is_busy:
             return
-        nxt = "plan" if self._agent_name() == "build" else "build"
+        primaries = self._primary_agents()
+        current = self._agent_name()
+        nxt = primaries[(primaries.index(current) + 1) % len(primaries)] if current in primaries else primaries[0]
         self.client.set_agent(self.session_id, nxt)
         self._sync_banner_and_footer()
-        label = "plan (lecture seule, propose un plan)" if nxt == "plan" else "build (peut modifier et exécuter)"
-        self._append_system_notice(f"✦ Agent : {label}")
+        self._append_system_notice(f"Agent : {self._agent_label(nxt)}")
+
+    def _primary_agents(self) -> list[str]:
+        """Agents sélectionnables par Tab : build et plan d'abord, puis les agents personnalisés."""
+        from phanos.engine.agents import is_primary
+
+        agents = self.client.agents()
+        names = [n for n, spec in agents.items() if is_primary(spec)]
+        head = [n for n in ("build", "plan") if n in names]
+        return head + sorted(n for n in names if n not in head)
+
+    def _agent_label(self, name: str) -> str:
+        if name == "build":
+            return "build (peut modifier et exécuter)"
+        if name == "plan":
+            return "plan (lecture seule, propose un plan)"
+        spec = self.client.agents().get(name)
+        return f"{name} ({spec.description})" if spec and spec.description else name
+
+    def _agents_report(self) -> str:
+        from phanos.engine.agents import PROJECT_DIRS, is_read_only
+        from phanos.engine.prompt import AGENTS
+
+        agents = self.client.agents()
+        current = self._agent_name()
+        lines = ["Agents disponibles"]
+        for name, spec in agents.items():
+            marker = "*" if name == current else " "
+            origin = "intégré" if name in AGENTS else "personnalisé"
+            access = "lecture seule" if (name == "plan" or is_read_only(spec)) else "écriture"
+            lines.append(
+                f" {marker} {name:<12} {spec.mode:<8} {origin:<12} {access:<13} {len(spec.tools):>2} outils  {spec.description}"
+            )
+        lines.append("")
+        lines.append("Tab ou /agent <nom> : changer d'agent principal. Les sous-agents sont appelés par l'outil task.")
+        dirs = ", ".join(PROJECT_DIRS)
+        lines.append(f"Définir un agent : fichier Markdown dans {dirs} ou ~/.config/phanos/agents/.")
+        return "\n".join(lines)
 
     def _set_activity(self, activity: str, detail: str = "") -> None:
         if activity == self._activity and activity != "tool":

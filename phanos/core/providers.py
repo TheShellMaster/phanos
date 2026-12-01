@@ -44,7 +44,7 @@ class ModelEntry:
     @property
     def badge(self) -> str:
         if self.is_promo_free:
-            return "✦ GRATUIT"
+            return "GRATUIT"
         return self.provider_name
 
 
