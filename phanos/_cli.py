@@ -139,6 +139,16 @@ async def _list_models_cli(project_dir: str) -> int:
         await catalog.refresh(client)
         models = catalog.list_models()
 
+        if not console.is_terminal:
+            # Sortie redirigée : une ligne par modèle, colonnes séparées par des tabulations.
+            for entry in models:
+                flags = [
+                    "gratuit" if entry.is_promo_free else entry.provider_name,
+                    "tools" if entry.supports_tool_call else "",
+                    "reasoning" if entry.supports_reasoning else "",
+                ]
+                print("\t".join([entry.full_id, *flags]).rstrip("\t"))
+            return 0
         phoenix_art = render_frame(STARTING_DOTS)
         console.print(phoenix_art)
         console.print(
