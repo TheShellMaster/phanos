@@ -217,7 +217,7 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     limit = int(args.get("limit") or READ_DEFAULT_LIMIT)
     window = lines[offset - 1 : offset - 1 + limit]
     body = "\n".join(
-        f"{i:>6}\t{ln if len(ln) <= MAX_LINE_CHARS else ln[:MAX_LINE_CHARS] + '…'}"
+        f"{i:>6}\t{ln if len(ln) <= MAX_LINE_CHARS else ln[:MAX_LINE_CHARS] + f'… [ligne tronquée : {len(ln) - MAX_LINE_CHARS} caractères de plus]'}"
         for i, ln in enumerate(window, start=offset)
     )
     end = offset - 1 + len(window)

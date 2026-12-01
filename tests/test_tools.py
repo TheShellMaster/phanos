@@ -307,3 +307,9 @@ def test_safe_bash_does_not_expand_variables():
     assert pol.evaluate("bash", "echo $OPENROUTER_API_KEY") == "ask"
     assert pol.evaluate("bash", "echo ${HOME}") == "ask"
     assert pol.evaluate("bash", "echo bonjour") == "allow"
+
+
+def test_read_long_line_says_truncated(isolated_dirs):
+    (isolated_dirs / "l.txt").write_text("x" * 2500 + "\n")
+    out = run(T._read({"filePath": "l.txt"}, ctx(isolated_dirs))).output
+    assert "ligne tronquée : 500 caractères de plus" in out

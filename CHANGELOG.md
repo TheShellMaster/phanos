@@ -21,6 +21,7 @@
 - Outil `bash` : une commande qui lance un processus en arrière-plan (`… &`) rend la main tout de suite au lieu d'attendre sa fin.
 - Outils `edit`, `multiedit`, `write` : les fichiers en fins de ligne Windows (CRLF) le restent au lieu d'être convertis en entier.
 - Outil `grep` : chemins relatifs au projet et message clair pour une expression régulière invalide.
+- Outil `read` : une ligne très longue tronquée indique combien de caractères manquent.
 - Outils `glob`, `grep`, `list` : message clair si le dossier n'existe pas ou désigne un fichier.
 - Sécurité : `git branch -D`, `rg --pre`, `--output` et `tree -o` ne sont plus autorisés sans demander. `echo $VARIABLE` non plus (fuite de clés).
 - Une configuration JSON invalide est signalée (fichier, ligne, colonne) au lieu d'être ignorée en silence.
