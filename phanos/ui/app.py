@@ -209,6 +209,9 @@ class PhanosApp(App[None]):
         super().__init__(**kwargs)
         self.client = PhanosEngine(project_dir=project_dir)
         self.project_root = Path(project_dir or Path.cwd()).resolve()
+        from phanos.ui.widgets.claude_tools import tool_call_widget as _tcw
+
+        _tcw.BASE_DIR = str(self.project_root)
         self.catalog = ProviderCatalog()
         self._requested_model = initial_model
         self._requested_session_id = session_id

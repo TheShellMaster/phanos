@@ -25,12 +25,15 @@ MAX_COLLAPSED_LINES = 5
 MAX_DIFF_COLLAPSED_LINES = 10
 
 
+BASE_DIR: str | None = None  # dossier du projet, fixé par l'interface
+
+
 def _rel_path(path_str: str) -> str:
     """Format a path relative to cwd when inside cwd for clean Claude Code display."""
     if not path_str:
         return ""
     try:
-        cwd = os.getcwd()
+        cwd = BASE_DIR or os.getcwd()
         abs_p = os.path.abspath(path_str)
         if abs_p.startswith(cwd + os.sep):
             return os.path.relpath(abs_p, cwd)

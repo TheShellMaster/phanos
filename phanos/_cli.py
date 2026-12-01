@@ -139,6 +139,9 @@ async def _run_single_prompt_cli(
         elif entry is None:
             entry = catalog.get_default_model()
 
+        from phanos.ui.widgets.claude_tools import tool_call_widget as _tcw
+
+        _tcw.BASE_DIR = client.project_dir
         session = await client.create_session()
         sid = str(session["id"])
 

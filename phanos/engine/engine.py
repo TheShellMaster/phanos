@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -487,8 +488,12 @@ class PhanosEngine:
             )
         session.snapshots = (session.snapshots + [None] * turn)[:turn] + [tree]
         session.messages.append({"role": "user", "content": text})
+        # fichiers joints avec @ : déjà lus par le modèle, l'outil edit peut les modifier directement
+        for rel in re.findall(r'<fichier chemin="([^"]+)">', text):
+            session.read_files.add(str((Path(self.project_dir) / rel).resolve()))
         if session.title == "Nouvelle session":
-            session.title = " ".join(text.split())[:60]
+            visible = re.split(r"\n\n<(?:fichier|dossier) chemin=", text, maxsplit=1)[0]
+            session.title = " ".join(visible.split())[:60] or "Nouvelle session"
         try:
             await self._loop(
                 session,

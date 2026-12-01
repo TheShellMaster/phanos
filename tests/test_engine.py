@@ -74,3 +74,21 @@ def test_undo_then_redo_restores_files(isolated_dirs):
         assert len(eng.history(s["id"])) >= 2
 
     asyncio.run(main())
+
+
+def test_attached_file_counts_as_read_and_clean_title(isolated_dirs):
+    async def main():
+        (isolated_dirs / "c.py").write_text("x = 1\n")
+        eng = PhanosEngine(project_dir=str(isolated_dirs))
+        call = {
+            "id": "c1",
+            "name": "edit",
+            "arguments": json.dumps({"filePath": "c.py", "oldString": "x = 1", "newString": "x = 2"}),
+        }
+        eng.registry.stream_chat = scripted([[("tool_call", call)], [("text", "ok")]])
+        s = await eng.create_session()
+        await drive(eng, s["id"], 'corrige @c.py\n\n<fichier chemin="c.py">\nx = 1\n</fichier>')
+        assert (isolated_dirs / "c.py").read_text() == "x = 2\n"
+        assert eng.session_info(s["id"])["title"] == "corrige @c.py"
+
+    asyncio.run(main())
