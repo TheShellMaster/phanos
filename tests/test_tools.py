@@ -91,3 +91,19 @@ def test_glob_grep_list_bash(isolated_dirs):
     assert "needle" in run(T._grep({"pattern": "needle"}, c)).output
     assert "src" in run(T._list({}, c)).output
     assert "bonjour" in run(T._bash({"command": "echo bonjour", "description": "t"}, c)).output
+
+
+def test_non_chat_models_are_excluded():
+    from phanos.engine.llm import _NON_CHAT
+
+    for mid in [
+        "whisper-large-v3",
+        "canopylabs/orpheus-v1-english",
+        "meta-llama/llama-prompt-guard-2-22m",
+        "openai/gpt-oss-safeguard-20b",
+        "google/lyria-3-pro-preview",
+        "text-embedding-3-small",
+    ]:
+        assert _NON_CHAT.search(mid), mid
+    for mid in ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "qwen/qwen3-32b", "deepseek-chat"]:
+        assert not _NON_CHAT.search(mid), mid

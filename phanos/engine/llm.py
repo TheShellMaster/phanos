@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -66,6 +67,12 @@ BUILTIN_PROVIDERS: list[ProviderSpec] = [
 ]
 
 CACHE_TTL = 6 * 3600
+# Modèles qui ne savent pas converser (audio, voix, image, embeddings, filtres de sécurité).
+_NON_CHAT = re.compile(
+    r"whisper|tts|orpheus|playai|guard|safeguard|embed|moderation|lyria|dall-e|gpt-image|"
+    r"transcribe|realtime|audio|imagen|veo|rerank|distil-whisper",
+    re.I,
+)
 
 
 @dataclass
@@ -142,6 +149,7 @@ class ProviderRegistry:
                     results[spec.id] = [ModelInfo(spec.id, m, m) for m in spec.static_models]
 
         await asyncio.gather(*(one(s) for s in self.connected()))
+        results = {k: [m for m in v if not _NON_CHAT.search(m.id)] for k, v in results.items()}
         self.models = {k: v for k, v in results.items() if v}
         try:
             payload = {
@@ -168,6 +176,10 @@ class ProviderRegistry:
             if not isinstance(item, dict) or not item.get("id"):
                 continue
             mid = str(item["id"])
+            if _NON_CHAT.search(mid) or "text" not in (
+                (item.get("architecture") or {}).get("output_modalities") or ["text"]
+            ):
+                continue
             if spec.model_filter and not mid.startswith(spec.model_filter):
                 continue
             pricing = item.get("pricing") or {}

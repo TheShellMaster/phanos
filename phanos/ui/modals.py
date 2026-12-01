@@ -50,18 +50,36 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
         with Vertical(id="modal-dialog"):
             yield Label(title_str, id="modal-title")
             yield Label(
-                "Sélectionnez un modèle directement par son identifiant <provider>/<model> (Entrée pour valider, Échap pour annuler)",
+                "Tapez pour filtrer · ↑↓ pour choisir · Entrée pour valider · Échap pour annuler",
                 id="modal-subtitle",
             )
             yield Input(
-                placeholder="Filtrer les modèles (ex: phanos, free, big-pickle, glm, deepseek, groq, nvidia)…",
+                placeholder="Filtrer : groq, free, llama, deepseek, qwen…",
                 id="model-filter-input",
             )
             yield OptionList(id="model-option-list")
 
     def on_mount(self) -> None:
         self._populate_options("")
-        self.query_one("#model-option-list", OptionList).focus()
+        self.query_one("#model-filter-input", Input).focus()
+
+    def on_key(self, event) -> None:
+        if event.key in ("up", "down", "pageup", "pagedown") and isinstance(self.focused, Input):
+            opt = self.query_one("#model-option-list", OptionList)
+            {
+                "up": opt.action_cursor_up,
+                "down": opt.action_cursor_down,
+                "pageup": opt.action_page_up,
+                "pagedown": opt.action_page_down,
+            }[event.key]()
+            event.stop()
+
+    @on(Input.Submitted, "#model-filter-input")
+    def _on_filter_submitted(self, event: Input.Submitted) -> None:
+        opt = self.query_one("#model-option-list", OptionList)
+        if opt.highlighted is not None and self._filtered_entries:
+            chosen = self.catalog.find_model(str(opt.get_option_at_index(opt.highlighted).id))
+            self.dismiss(chosen)
 
     @on(Input.Changed, "#model-filter-input")
     def _on_filter_changed(self, event: Input.Changed) -> None:
@@ -72,13 +90,13 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
         opt_list.clear_options()
         self._filtered_entries.clear()
 
-        q = query.strip().lower()
+        terms = query.lower().split()
         entries = self.catalog.list_models(promo_only=self.promo_only)
         selected_idx = 0
 
         for entry in entries:
             haystack = f"{entry.full_id} {entry.display_name} {entry.badge}".lower()
-            if q and q not in haystack:
+            if any(t not in haystack for t in terms):
                 continue
 
             idx = len(self._filtered_entries)
@@ -104,6 +122,10 @@ class ModelSelectModal(ModalScreen[ModelEntry | None]):
 
         if self._filtered_entries:
             opt_list.highlighted = selected_idx
+        else:
+            opt_list.add_option(
+                Option(Text(f"  Aucun modèle ne correspond à « {query.strip()} »", style="#8A8070"), disabled=True)
+            )
 
     @on(OptionList.OptionSelected, "#model-option-list")
     def _on_option_selected(self, event: OptionList.OptionSelected) -> None:
