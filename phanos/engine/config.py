@@ -20,11 +20,19 @@ def _xdg(var: str, fallback: str) -> Path:
 
 
 def config_dir() -> Path:
-    return Path(os.environ["PHANOS_CONFIG_DIR"]) if os.environ.get("PHANOS_CONFIG_DIR") else _xdg("XDG_CONFIG_HOME", "~/.config")
+    return (
+        Path(os.environ["PHANOS_CONFIG_DIR"])
+        if os.environ.get("PHANOS_CONFIG_DIR")
+        else _xdg("XDG_CONFIG_HOME", "~/.config")
+    )
 
 
 def data_dir() -> Path:
-    return Path(os.environ["PHANOS_DATA_DIR"]) if os.environ.get("PHANOS_DATA_DIR") else _xdg("XDG_DATA_HOME", "~/.local/share")
+    return (
+        Path(os.environ["PHANOS_DATA_DIR"])
+        if os.environ.get("PHANOS_DATA_DIR")
+        else _xdg("XDG_DATA_HOME", "~/.local/share")
+    )
 
 
 def _read_json(path: Path) -> dict[str, Any]:

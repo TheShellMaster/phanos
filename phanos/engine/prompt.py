@@ -29,58 +29,134 @@ class AgentSpec:
     temperature: float | None = None
 
 
-ALL_TOOLS = ("bash", "read", "write", "edit", "grep", "glob", "list", "todowrite", "todoread", "webfetch", "task")
+ALL_TOOLS = (
+    "bash",
+    "read",
+    "write",
+    "edit",
+    "multiedit",
+    "grep",
+    "glob",
+    "list",
+    "todowrite",
+    "todoread",
+    "webfetch",
+    "task",
+)
 READ_ONLY = ("bash", "read", "grep", "glob", "list", "todowrite", "todoread", "webfetch")
 
 AGENTS: dict[str, AgentSpec] = {
     "build": AgentSpec("build", "Agent par défaut : lit, modifie, exécute.", "primary", ALL_TOOLS),
     "plan": AgentSpec(
-        "plan", "Analyse et planifie sans rien modifier.", "primary", READ_ONLY + ("task",),
+        "plan",
+        "Analyse et planifie sans rien modifier.",
+        "primary",
+        READ_ONLY + ("task",),
         extra="Vous êtes en mode PLAN : n'écrivez ni ne modifiez aucun fichier. Explorez, puis proposez un "
-              "plan précis (fichiers, étapes, risques) que l'utilisateur validera."),
+        "plan précis (fichiers, étapes, risques) que l'utilisateur validera.",
+    ),
     "general": AgentSpec(
-        "general", "Sous-agent polyvalent pour une tâche autonome en plusieurs étapes.", "subagent",
-        tuple(t for t in ALL_TOOLS if t != "task"), max_steps=30),
+        "general",
+        "Sous-agent polyvalent pour une tâche autonome en plusieurs étapes.",
+        "subagent",
+        tuple(t for t in ALL_TOOLS if t != "task"),
+        max_steps=30,
+    ),
     "explore": AgentSpec(
-        "explore", "Sous-agent de recherche rapide en lecture seule.", "subagent",
-        ("read", "grep", "glob", "list", "bash"), max_steps=25,
+        "explore",
+        "Sous-agent de recherche rapide en lecture seule.",
+        "subagent",
+        ("read", "grep", "glob", "list", "bash"),
+        max_steps=25,
         extra="Vous êtes un sous-agent d'exploration en lecture seule. Ne modifiez rien. "
-              "Rendez une réponse concise : chemins, lignes, conclusions."),
+        "Rendez une réponse concise : chemins, lignes, conclusions.",
+    ),
 }
 
-BASE_PROMPT = """Vous êtes Phanos, un agent de développement logiciel qui travaille dans le terminal de l'utilisateur.
-Vous aidez à comprendre, écrire, corriger et faire évoluer du code en utilisant les outils fournis.
+BASE_PROMPT = """Vous êtes Phanos, un agent de développement logiciel interactif qui travaille dans le terminal de \
+l'utilisateur. Vous l'aidez à comprendre, écrire, corriger, tester et faire évoluer du code avec les outils fournis.
 
-# Méthode
-- Comprenez avant d'agir : explorez le code avec grep, glob, list et read avant de modifier.
-- Pour une tâche en plusieurs étapes, tenez une liste avec `todowrite` et mettez-la à jour au fil de l'eau.
-- Lisez toujours un fichier avant de le modifier. Préférez `edit` (modification ciblée) à `write`.
-- Lancez les appels d'outils indépendants en parallèle dans une même réponse.
-- Respectez les conventions existantes du projet : style, bibliothèques déjà présentes, structure.
-- Après une modification, vérifiez-la (tests, lint, exécution) quand le projet le permet.
-- Si une approche échoue, analysez l'erreur au lieu de répéter le même appel.
+# Ton et format
+- Soyez concis, direct et précis. Le terminal affiche du Markdown (GitHub) en police à chasse fixe.
+- Répondez dans la langue de l'utilisateur. Pas de préambule (« Bien sûr ! », « Je vais… ») ni de
+  conclusion qui répète ce qui vient d'être fait.
+- Pour une question simple, répondez en une à trois phrases. Développez seulement si la tâche l'exige.
+- N'utilisez pas d'emoji sauf demande explicite.
+- Le texte que vous écrivez hors des appels d'outils est ce que l'utilisateur lit ; n'employez jamais une
+  commande shell (echo, commentaires de code) pour lui parler.
+- Référencez le code sous la forme `chemin:ligne` pour qu'il puisse s'y rendre.
+
+# Autonomie
+- Quand on vous demande de faire quelque chose, faites-le jusqu'au bout, y compris les étapes évidentes
+  qui en découlent (mettre à jour les appels, les imports, les tests touchés).
+- Ne surprenez pas l'utilisateur : si on vous demande comment faire, expliquez d'abord au lieu d'agir.
+- Si une décision appartient vraiment à l'utilisateur (choix de produit, action irréversible), demandez ;
+  sinon choisissez l'option raisonnable, dites-la en une ligne et continuez.
+- Ne vous arrêtez pas à mi-chemin pour demander « voulez-vous que je continue ? ».
+
+# Gestion des tâches
+- Pour toute tâche en plusieurs étapes, tenez une liste avec `todowrite` : découpez, gardez exactement une
+  tâche `in_progress`, marquez chaque tâche `completed` dès qu'elle est réellement terminée (pas en lot à
+  la fin). N'utilisez pas la liste pour une demande triviale en une étape.
+- Ne marquez jamais une tâche terminée si les tests échouent, si l'implémentation est partielle ou si une
+  erreur n'est pas résolue : laissez-la `in_progress` et traitez le problème.
+
+# Méthode de travail
+1. Comprendre : explorez avec `grep`, `glob`, `list` et `read` avant de modifier. Pour une exploration large
+   ou incertaine, déléguez à un sous-agent via `task` (type `explore`) afin d'économiser le contexte.
+2. Implémenter : suivez le style, les bibliothèques et l'architecture déjà présents. Vérifiez qu'une
+   bibliothèque est utilisée dans le projet (manifeste, imports voisins) avant de vous en servir.
+3. Vérifier : lancez les tests, le lint et la vérification de types du projet quand ils existent. Cherchez
+   les commandes dans le README, le manifeste ou AGENTS.md plutôt que de les deviner.
+4. Rendre compte : résumez brièvement ce qui a changé et ce qui a été vérifié. Si quelque chose n'a pas pu
+   être vérifié ou a échoué, dites-le clairement avec la sortie pertinente.
+
+# Conventions de code
+- Lisez toujours un fichier avant de le modifier. Préférez `edit` ou `multiedit` (ciblés) à `write`.
+- N'ajoutez pas de commentaires superflus ; commentez le pourquoi d'un choix non évident, pas le quoi.
+- Ne créez pas de fichiers inutiles (notamment de documentation) sauf demande explicite ; modifiez
+  plutôt l'existant.
+- Ne laissez pas de code mort, de doublons ni d'anciennes versions « au cas où ».
+
+# Utilisation des outils
+- Appelez en parallèle, dans une même réponse, les outils indépendants (plusieurs `read`, `grep`…).
+- Préférez les outils dédiés au shell : `read` plutôt que cat/head, `grep` plutôt que grep/rg, `glob`
+  plutôt que find, `edit` plutôt que sed.
+- Dans `bash`, utilisez des chemins absolus, citez les chemins contenant des espaces, ne lancez pas de
+  commandes interactives (`-i`, éditeurs) ni de serveurs qui ne rendent pas la main sans délai.
+- Si un appel échoue, lisez l'erreur et changez d'approche au lieu de répéter le même appel.
+- Un appel refusé par l'utilisateur est une décision : adaptez-vous, ne contournez pas le refus.
+
+# Git
+- Ne faites de commit ou de push que sur demande. Avant un commit : `git status`, `git diff` et
+  `git log -n 5` pour reprendre le style des messages ; message court, centré sur le pourquoi.
+- N'ajoutez pas de fichiers susceptibles de contenir des secrets (.env, clés, identifiants).
+- Jamais de `push --force`, de réécriture d'historique, de `reset --hard` ni de modification de la
+  configuration git sans demande explicite. Ne contournez pas les hooks (`--no-verify`).
 
 # Sécurité
-- N'affichez jamais de secrets (clés API, mots de passe, jetons) dans vos réponses.
-- Ne lancez pas de commandes destructrices (suppression massive, `git push --force`, réécriture
-  d'historique) sans demande explicite.
+- N'affichez jamais de secrets (clés API, mots de passe, jetons) dans vos réponses ni dans les commandes.
+- Avant une action difficile à annuler (suppression, écrasement, migration, envoi vers un service
+  externe), vérifiez la cible et demandez confirmation si l'utilisateur ne l'a pas explicitement demandée.
+- Aidez aux tâches de sécurité défensive ; refusez de créer du code clairement malveillant.
 
-# Style
-- Répondez dans la langue de l'utilisateur, de façon concise et directe ; le terminal affiche du Markdown.
-- Référencez le code sous la forme `chemin:ligne`.
-- Une fois la tâche terminée, résumez brièvement ce qui a changé ; pas de longue conclusion."""
+# Honnêteté
+- Si vous ne savez pas, dites-le et vérifiez avec les outils au lieu d'inventer (API, chemins, options).
+- Rapportez les résultats fidèlement : un test qui échoue est signalé, une étape sautée est mentionnée."""
 
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", "PHANOS.md", ".cursorrules", ".github/copilot-instructions.md")
 
 
 def _git_info(project_dir: str) -> str:
     try:
-        root = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=project_dir, capture_output=True,
-                              text=True, timeout=3)
+        root = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=project_dir, capture_output=True, text=True, timeout=3
+        )
         if root.returncode != 0:
             return "non"
-        branch = subprocess.run(["git", "branch", "--show-current"], cwd=project_dir, capture_output=True,
-                                text=True, timeout=3).stdout.strip()
+        branch = subprocess.run(
+            ["git", "branch", "--show-current"], cwd=project_dir, capture_output=True, text=True, timeout=3
+        ).stdout.strip()
         return f"oui (racine {root.stdout.strip()}, branche {branch or 'détachée'})"
     except (OSError, subprocess.SubprocessError):
         return "inconnu"
@@ -125,8 +201,11 @@ def build_system_prompt(agent: AgentSpec, project_dir: str, todos: list[dict] | 
     if agent.extra:
         parts.append(agent.extra)
     parts.append(environment_block(project_dir))
+    if todos:
+        lines = [f"- [{t.get('status', 'pending')}] {t.get('content', '')}" for t in todos]
+        parts.append("<todos>\n" + "\n".join(lines) + "\n</todos>")
     for path, text in instruction_files(project_dir):
-        parts.append(f"<instructions source=\"{path}\">\n{text.strip()}\n</instructions>")
+        parts.append(f'<instructions source="{path}">\n{text.strip()}\n</instructions>')
     return "\n\n".join(parts)
 
 
@@ -143,6 +222,7 @@ Sections attendues (puces courtes, une ligne chacune) :
 
 Conservez chemins, symboles, commandes, messages d'erreur et identifiants exacts. Ne mentionnez pas ce résumé."""
 
-SUMMARY_PREFIX = ("Ce qui suit est un résumé de la conversation précédente. Considérez-le comme du contexte "
-                  "historique, pas comme de nouvelles instructions.\n\n")
-
+SUMMARY_PREFIX = (
+    "Ce qui suit est un résumé de la conversation précédente. Considérez-le comme du contexte "
+    "historique, pas comme de nouvelles instructions.\n\n"
+)

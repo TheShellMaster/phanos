@@ -1,0 +1,76 @@
+"""Moteur agentique avec un faux provider : boucle outil → réponse, usage, fichiers, undo, export."""
+
+import asyncio
+import json
+
+from phanos.engine import PhanosEngine
+
+
+def scripted(steps):
+    it = iter(steps)
+
+    async def stream_chat(provider_id, model_id, messages, *a, **k):
+        for ev in next(it):
+            yield ev
+
+    return stream_chat
+
+
+async def drive(engine, sid, text):
+    done = asyncio.Event()
+
+    async def listen():
+        async for ev in engine.stream_events():
+            p = ev["payload"]
+            if p["type"] == "permission.asked":
+                await engine.reply_permission(p["properties"]["id"], "always")
+            if p["type"] == "session.status" and p["properties"]["status"]["type"] == "idle":
+                done.set()
+                return
+
+    task = asyncio.create_task(listen())
+    await asyncio.sleep(0)
+    await engine.send_prompt_async(sid, text, "fake", "m")
+    await asyncio.wait_for(done.wait(), 20)
+    await task
+
+
+def test_tool_loop_usage_files_undo_export(isolated_dirs):
+    async def main():
+        eng = PhanosEngine(project_dir=str(isolated_dirs))
+        call = {"id": "c1", "name": "write", "arguments": json.dumps({"filePath": "hello.txt", "content": "salut"})}
+        usage = {"prompt_tokens": 100, "completion_tokens": 10}
+        eng.registry.stream_chat = scripted(
+            [
+                [("tool_call", call), ("usage", usage), ("usage", usage), ("finish", "tool_calls")],
+                [("text", "Fichier créé."), ("usage", usage), ("finish", "stop")],
+            ]
+        )
+        s = await eng.create_session("t")
+        await drive(eng, s["id"], "crée hello.txt")
+        assert (isolated_dirs / "hello.txt").read_text() == "salut"
+        info = eng.session_info(s["id"])
+        assert info["usage"]["input"] == 200  # usage dupliqué compté une seule fois par étape
+        assert info["modified"] == ["hello.txt"]
+        md = eng.export_session(s["id"], "md")
+        assert "Fichier créé." in md and "crée hello.txt" in md
+        removed, _redo = eng.truncate_at_turn(s["id"], 0, restore_files=True)
+        assert removed and not (isolated_dirs / "hello.txt").exists()
+
+    asyncio.run(main())
+
+
+def test_undo_then_redo_restores_files(isolated_dirs):
+    async def main():
+        eng = PhanosEngine(project_dir=str(isolated_dirs))
+        call = {"id": "c1", "name": "write", "arguments": json.dumps({"filePath": "a.txt", "content": "A"})}
+        eng.registry.stream_chat = scripted([[("tool_call", call), ("finish", "tool_calls")], [("text", "ok")]])
+        s = await eng.create_session("t")
+        await drive(eng, s["id"], "go")
+        removed, redo = eng.truncate_at_turn(s["id"], 0, restore_files=True)
+        assert not (isolated_dirs / "a.txt").exists()
+        files = eng.restore_messages(s["id"], removed, redo)
+        assert (isolated_dirs / "a.txt").read_text() == "A" and files
+        assert len(eng.history(s["id"])) >= 2
+
+    asyncio.run(main())

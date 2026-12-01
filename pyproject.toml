@@ -4,8 +4,15 @@ build-backend = "hatchling.build"
 
 [project]
 name = "phanos-cli"
-version = "0.1.0"
-description = "Phanos CLI — Agent de code IA en terminal avec Phénix Braille mobile, modèles Promo 0$ et affichage d'outils en temps réel."
+dynamic = ["version"]
+description = "Agent de développement IA en terminal : moteur agentique maison, sessions, undo des fichiers, API locale et phénix animé."
+authors = [{ name = "TheShellMaster" }]
+keywords = ["ai", "agent", "cli", "tui", "llm", "coding-assistant"]
+classifiers = [
+    "Environment :: Console",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development",
+]
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -19,3 +26,29 @@ phanos = "phanos.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["phanos"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.6"]
+
+[project.urls]
+Homepage = "https://phanos-site.vercel.app"
+Repository = "https://github.com/TheShellMaster/phanos"
+
+[tool.hatch.version]
+path = "phanos/__init__.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# fermetures appelées dans l'itération même (gather), pas de capture tardive
+"phanos/engine/engine.py" = ["B023"]

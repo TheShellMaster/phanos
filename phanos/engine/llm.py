@@ -27,27 +27,42 @@ class ProviderSpec:
     base_url: str
     env: list[str] = field(default_factory=list)
     key_optional: bool = False
-    free_all: bool = False          # offre gratuite pour tous les modèles (ex. Groq)
+    free_all: bool = False  # offre gratuite pour tous les modèles (ex. Groq)
     model_filter: tuple[str, ...] = ()  # préfixes retenus lors de la découverte
     headers: dict[str, str] = field(default_factory=dict)
     static_models: list[str] = field(default_factory=list)
 
 
 BUILTIN_PROVIDERS: list[ProviderSpec] = [
-    ProviderSpec("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ["OPENROUTER_API_KEY"],
-                 headers={"HTTP-Referer": "https://github.com/TheShellMaster/phanos", "X-Title": "Phanos"}),
+    ProviderSpec(
+        "openrouter",
+        "OpenRouter",
+        "https://openrouter.ai/api/v1",
+        ["OPENROUTER_API_KEY"],
+        headers={"HTTP-Referer": "https://github.com/TheShellMaster/phanos", "X-Title": "Phanos"},
+    ),
     ProviderSpec("groq", "Groq", "https://api.groq.com/openai/v1", ["GROQ_API_KEY"], free_all=True),
-    ProviderSpec("openai", "OpenAI", "https://api.openai.com/v1", ["OPENAI_API_KEY"],
-                 model_filter=("gpt-", "o1", "o3", "o4", "chatgpt-", "codex")),
+    ProviderSpec(
+        "openai",
+        "OpenAI",
+        "https://api.openai.com/v1",
+        ["OPENAI_API_KEY"],
+        model_filter=("gpt-", "o1", "o3", "o4", "chatgpt-", "codex"),
+    ),
     ProviderSpec("anthropic", "Anthropic", "https://api.anthropic.com/v1", ["ANTHROPIC_API_KEY"]),
     ProviderSpec("mistral", "Mistral", "https://api.mistral.ai/v1", ["MISTRAL_API_KEY"]),
     ProviderSpec("deepseek", "DeepSeek", "https://api.deepseek.com/v1", ["DEEPSEEK_API_KEY"]),
-    ProviderSpec("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
-                 ["GEMINI_API_KEY", "GOOGLE_API_KEY"]),
+    ProviderSpec(
+        "gemini",
+        "Google Gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    ),
     ProviderSpec("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", ["NVIDIA_API_KEY"]),
     ProviderSpec("ollama-cloud", "Ollama Cloud", "https://ollama.com/v1", ["OLLAMA_API_KEY"]),
-    ProviderSpec("ollama", "Ollama (local)", "http://127.0.0.1:11434/v1", ["OLLAMA_LOCAL_KEY"],
-                 key_optional=True, free_all=True),
+    ProviderSpec(
+        "ollama", "Ollama (local)", "http://127.0.0.1:11434/v1", ["OLLAMA_LOCAL_KEY"], key_optional=True, free_all=True
+    ),
 ]
 
 CACHE_TTL = 6 * 3600
@@ -62,6 +77,8 @@ class ModelInfo:
     context: int = 128000
     tools: bool = True
     reasoning: bool = False
+    price_in: float = 0.0  # dollars par token d'entrée (0 si inconnu ou gratuit)
+    price_out: float = 0.0  # dollars par token de sortie
 
 
 class LLMError(RuntimeError):
@@ -128,8 +145,10 @@ class ProviderRegistry:
         self.models = {k: v for k, v in results.items() if v}
         try:
             payload = {
-                pid: {"at": cache.get(pid, {}).get("at", now) if pid in cache else now,
-                      "models": [m.__dict__ for m in ms]}
+                pid: {
+                    "at": cache.get(pid, {}).get("at", now) if pid in cache else now,
+                    "models": [m.__dict__ for m in ms],
+                }
                 for pid, ms in self.models.items()
             }
             self._cache_path().parent.mkdir(parents=True, exist_ok=True)
@@ -152,14 +171,35 @@ class ProviderRegistry:
             if spec.model_filter and not mid.startswith(spec.model_filter):
                 continue
             pricing = item.get("pricing") or {}
-            free = spec.free_all or mid.endswith(":free") or (
-                str(pricing.get("prompt", "x")) == "0" and str(pricing.get("completion", "x")) == "0"
+            free = (
+                spec.free_all
+                or mid.endswith(":free")
+                or (str(pricing.get("prompt", "x")) == "0" and str(pricing.get("completion", "x")) == "0")
             )
             params = item.get("supported_parameters")
             tools = ("tools" in params) if isinstance(params, list) else True
             reasoning = ("reasoning" in params) if isinstance(params, list) else False
             ctx = int(item.get("context_length") or item.get("context_window") or 128000)
-            out.append(ModelInfo(spec.id, mid, str(item.get("name") or mid), free, ctx, tools, reasoning))
+
+            def _price(key: str) -> float:
+                try:
+                    return max(0.0, float(pricing.get(key) or 0))  # noqa: B023
+                except (TypeError, ValueError):
+                    return 0.0
+
+            out.append(
+                ModelInfo(
+                    spec.id,
+                    mid,
+                    str(item.get("name") or mid),
+                    free,
+                    ctx,
+                    tools,
+                    reasoning,
+                    0.0 if free else _price("prompt"),
+                    0.0 if free else _price("completion"),
+                )
+            )
         out.sort(key=lambda m: (not m.free, m.id))
         return out
 
@@ -195,8 +235,12 @@ class ProviderRegistry:
         if not self.key_for(spec) and not spec.key_optional:
             raise LLMError(f"Aucune clé API pour {spec.name}. Utilisez /provider.")
 
-        body: dict[str, Any] = {"model": model_id, "messages": messages, "stream": True,
-                                "stream_options": {"include_usage": True}}
+        body: dict[str, Any] = {
+            "model": model_id,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
@@ -207,57 +251,89 @@ class ProviderRegistry:
         finish = "stop"
         timeout = httpx.Timeout(300.0, connect=15.0)
         async with httpx.AsyncClient(timeout=timeout) as http:
-            for attempt in range(3):
-                async with http.stream("POST", f"{spec.base_url}/chat/completions",
-                                       headers=self._headers(spec), json=body) as resp:
-                    if resp.status_code >= 400:
-                        detail = (await resp.aread()).decode("utf-8", "ignore")[:600]
-                        if resp.status_code == 400 and "stream_options" in body and attempt == 0:
-                            body.pop("stream_options")
-                            continue
-                        if resp.status_code in (429, 500, 502, 503) and attempt < 2:
-                            await asyncio.sleep(2 * (attempt + 1))
-                            continue
-                        raise LLMError(f"{spec.name} HTTP {resp.status_code} : {_error_message(detail)}")
-                    async for line in resp.aiter_lines():
-                        if not line.startswith("data:"):
-                            continue
-                        raw = line[5:].strip()
-                        if not raw or raw == "[DONE]":
-                            continue
-                        try:
-                            chunk = json.loads(raw)
-                        except json.JSONDecodeError:
-                            continue
-                        if chunk.get("error"):
-                            raise LLMError(_error_message(json.dumps(chunk["error"])))
-                        if chunk.get("usage"):
-                            yield ("usage", chunk["usage"])
-                        for choice in chunk.get("choices") or []:
-                            delta = choice.get("delta") or {}
-                            reason = delta.get("reasoning") or delta.get("reasoning_content")
-                            if reason:
-                                yield ("reasoning", str(reason))
-                            if delta.get("content"):
-                                yield ("text", str(delta["content"]))
-                            for tc in delta.get("tool_calls") or []:
-                                slot = calls.setdefault(int(tc.get("index", 0)), {"id": "", "name": "", "arguments": ""})
-                                if tc.get("id"):
-                                    slot["id"] = tc["id"]
-                                fn = tc.get("function") or {}
-                                if fn.get("name"):
-                                    slot["name"] += fn["name"]
-                                if fn.get("arguments"):
-                                    slot["arguments"] += fn["arguments"]
-                            if choice.get("finish_reason"):
-                                finish = str(choice["finish_reason"])
+            for attempt in range(MAX_ATTEMPTS):
+                received = False
+                try:
+                    async with http.stream(
+                        "POST", f"{spec.base_url}/chat/completions", headers=self._headers(spec), json=body
+                    ) as resp:
+                        if resp.status_code >= 400:
+                            detail = (await resp.aread()).decode("utf-8", "ignore")[:600]
+                            if resp.status_code == 400 and "stream_options" in body:
+                                body.pop("stream_options")
+                                continue
+                            if resp.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS - 1:
+                                await asyncio.sleep(_retry_delay(resp.headers, attempt))
+                                continue
+                            raise LLMError(f"{spec.name} HTTP {resp.status_code} : {_error_message(detail)}")
+                        async for line in resp.aiter_lines():
+                            if not line.startswith("data:"):
+                                continue
+                            raw = line[5:].strip()
+                            if not raw or raw == "[DONE]":
+                                continue
+                            try:
+                                chunk = json.loads(raw)
+                            except json.JSONDecodeError:
+                                continue
+                            if chunk.get("error"):
+                                raise LLMError(_error_message(json.dumps(chunk["error"])))
+                            received = True
+                            if chunk.get("usage"):
+                                yield ("usage", chunk["usage"])
+                            for choice in chunk.get("choices") or []:
+                                delta = choice.get("delta") or {}
+                                reason = delta.get("reasoning") or delta.get("reasoning_content")
+                                if reason:
+                                    yield ("reasoning", str(reason))
+                                if delta.get("content"):
+                                    yield ("text", str(delta["content"]))
+                                for tc in delta.get("tool_calls") or []:
+                                    slot = calls.setdefault(
+                                        int(tc.get("index", 0)), {"id": "", "name": "", "arguments": ""}
+                                    )
+                                    if tc.get("id"):
+                                        slot["id"] = tc["id"]
+                                    fn = tc.get("function") or {}
+                                    if fn.get("name"):
+                                        slot["name"] += fn["name"]
+                                    if fn.get("arguments"):
+                                        slot["arguments"] += fn["arguments"]
+                                if choice.get("finish_reason"):
+                                    finish = str(choice["finish_reason"])
                     break
+                except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ReadError) as exc:
+                    # Coupure réseau : on ne relance que si rien n'a encore été transmis à l'appelant.
+                    if received or attempt >= MAX_ATTEMPTS - 1:
+                        raise LLMError(f"{spec.name} : connexion interrompue ({type(exc).__name__}).") from exc
+                    await asyncio.sleep(_retry_delay({}, attempt))
         for idx in sorted(calls):
             call = calls[idx]
             if not call["id"]:
                 call["id"] = f"call_{idx}_{int(time.time() * 1000)}"
             yield ("tool_call", call)
         yield ("finish", "tool_calls" if calls else finish)
+
+
+MAX_ATTEMPTS = 5
+RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+
+
+def _retry_delay(headers: Any, attempt: int) -> float:
+    """Délai avant nouvel essai : respecte Retry-After, sinon backoff exponentiel plafonné (1, 2, 4, 8 s…)."""
+    try:
+        value = float(headers.get("retry-after") or headers.get("Retry-After") or 0)
+        if 0 < value <= 60:
+            return value
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return min(20.0, 2.0**attempt)
+
+
+def usage_cost(info: ModelInfo | None, prompt_tokens: int, completion_tokens: int) -> float:
+    if info is None:
+        return 0.0
+    return prompt_tokens * info.price_in + completion_tokens * info.price_out
 
 
 def _error_message(raw: str) -> str:

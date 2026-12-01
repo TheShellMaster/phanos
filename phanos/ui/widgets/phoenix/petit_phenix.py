@@ -39,100 +39,128 @@ def _dots(rows: list[str], dx: int = 0, dy: int = 0) -> frozenset[complex]:
 
 _E = "................................"
 
-HEAD = _dots([
-    _E,
-    "........................#.#.....",
-    ".......................#.#.#....",
-    "........................###.....",
-    ".......................#...##...",
-    "......................#.....###.",
-    "......................#....##...",
-    ".......................#..#.....",
-    "........................#.......",
-])
+HEAD = _dots(
+    [
+        _E,
+        "........................#.#.....",
+        ".......................#.#.#....",
+        "........................###.....",
+        ".......................#...##...",
+        "......................#.....###.",
+        "......................#....##...",
+        ".......................#..#.....",
+        "........................#.......",
+    ]
+)
 EYE = _dots([_E] * 5 + [".........................#......"])
-HEAD_UP = _dots([
-    "........................#.#.....",
-    ".......................#.#.#....",
-    "........................###.##..",
-    ".......................#....##..",
-    "......................#.....#...",
-    "......................#....#....",
-    ".......................#..#.....",
-    "........................#.......",
-])
+HEAD_UP = _dots(
+    [
+        "........................#.#.....",
+        ".......................#.#.#....",
+        "........................###.##..",
+        ".......................#....##..",
+        "......................#.....#...",
+        "......................#....#....",
+        ".......................#..#.....",
+        "........................#.......",
+    ]
+)
 EYE_UP = _dots([_E] * 4 + [".........................#......"])
 
-BODY = _dots([_E] * 8 + [
-    "...................#####........",
-    ".................##.....#.......",
-    "...............##......#........",
-    ".............##.......#.........",
-    "...........##......###..........",
-    "..........#.....###.............",
-    "...........#####..#.#...........",
-    "..................#..#..........",
-])
-
-TAIL = (
-    _dots([_E] * 12 + [
-        "#...#.......##..................",
-        ".#.#.#....##....................",
-        "..#...####......................",
-    ]),
-    _dots([_E] * 11 + [
-        "#...............................",
-        ".#..#.#.....##..................",
-        "..##...#..##....................",
-        "........##......................",
-    ]),
-    _dots([_E] * 12 + [
-        "....#.......##..................",
-        "#..#.#....##....................",
-        ".##...####......................",
-    ]),
+BODY = _dots(
+    [_E] * 8
+    + [
+        "...................#####........",
+        ".................##.....#.......",
+        "...............##......#........",
+        ".............##.......#.........",
+        "...........##......###..........",
+        "..........#.....###.............",
+        "...........#####..#.#...........",
+        "..................#..#..........",
+    ]
 )
 
-WING_FOLD = _dots([_E] * 10 + [
-    "................##..............",
-    "..............##..#.............",
-    "............##...#..............",
-    "..............###...............",
-])
-WING_MID = _dots([_E] * 6 + [
-    "............#...................",
-    "...........#.#..................",
-    "..........#...##................",
-    "...........#....##..............",
-    "............#.....#.............",
-    ".............##..#..............",
-])
-WING_UP = _dots([
-    "..........#.....................",
-    ".........#.#....................",
-    "........#...#...#...............",
-    ".......#.....#.#.#..............",
-    "........#.....#...#.............",
-    ".........#.........#............",
-    "..........#.........#...........",
-    "...........#.........#..........",
-    "............##........#.........",
-    "..............##.....#..........",
-])
-WING_DOWN = _dots([_E] * 10 + [
-    "................##..............",
-    "..............##..#.............",
-    "............#......#............",
-    "...........#.#.#.#..............",
-    "..........#.#.#.#...............",
-])
+TAIL = (
+    _dots(
+        [_E] * 12
+        + [
+            "#...#.......##..................",
+            ".#.#.#....##....................",
+            "..#...####......................",
+        ]
+    ),
+    _dots(
+        [_E] * 11
+        + [
+            "#...............................",
+            ".#..#.#.....##..................",
+            "..##...#..##....................",
+            "........##......................",
+        ]
+    ),
+    _dots(
+        [_E] * 12
+        + [
+            "....#.......##..................",
+            "#..#.#....##....................",
+            ".##...####......................",
+        ]
+    ),
+)
+
+WING_FOLD = _dots(
+    [_E] * 10
+    + [
+        "................##..............",
+        "..............##..#.............",
+        "............##...#..............",
+        "..............###...............",
+    ]
+)
+WING_MID = _dots(
+    [_E] * 6
+    + [
+        "............#...................",
+        "...........#.#..................",
+        "..........#...##................",
+        "...........#....##..............",
+        "............#.....#.............",
+        ".............##..#..............",
+    ]
+)
+WING_UP = _dots(
+    [
+        "..........#.....................",
+        ".........#.#....................",
+        "........#...#...#...............",
+        ".......#.....#.#.#..............",
+        "........#.....#...#.............",
+        ".........#.........#............",
+        "..........#.........#...........",
+        "...........#.........#..........",
+        "............##........#.........",
+        "..............##.....#..........",
+    ]
+)
+WING_DOWN = _dots(
+    [_E] * 10
+    + [
+        "................##..............",
+        "..............##..#.............",
+        "............#......#............",
+        "...........#.#.#.#..............",
+        "..........#.#.#.#...............",
+    ]
+)
 
 # Ancien nom conservé pour l'API publique (dessin de départ).
 STARTING_DOTS = HEAD | EYE | BODY | TAIL[0] | WING_FOLD
 
 
-def compose_frame(*, wing: frozenset[complex] = WING_FOLD, tail: int = 0, eye: bool = True,
-                  look_up: bool = False, dx: int = 0) -> frozenset[complex]:
+def compose_frame(
+    *, wing: frozenset[complex] = WING_FOLD, tail: int = 0, eye: bool = True, look_up: bool = False, dx: int = 0
+) -> frozenset[complex]:
     head = (HEAD_UP | (EYE_UP if eye else frozenset())) if look_up else (HEAD | (EYE if eye else frozenset()))
     dots = head | BODY | TAIL[tail % len(TAIL)] | wing
     if dx:
@@ -143,29 +171,46 @@ def compose_frame(*, wing: frozenset[complex] = WING_FOLD, tail: int = 0, eye: b
 # Séquences d'images par activité.
 SEQUENCES: dict[str, list[frozenset[complex]]] = {
     "idle": [
-        compose_frame(tail=0), compose_frame(tail=1), compose_frame(tail=2), compose_frame(tail=1),
-        compose_frame(tail=0, eye=False), compose_frame(tail=0),
-        compose_frame(tail=1), compose_frame(tail=2, wing=WING_MID), compose_frame(tail=1),
+        compose_frame(tail=0),
+        compose_frame(tail=1),
+        compose_frame(tail=2),
+        compose_frame(tail=1),
+        compose_frame(tail=0, eye=False),
+        compose_frame(tail=0),
+        compose_frame(tail=1),
+        compose_frame(tail=2, wing=WING_MID),
+        compose_frame(tail=1),
     ],
     "thinking": [
-        compose_frame(tail=0), compose_frame(tail=1, look_up=True), compose_frame(tail=2, look_up=True),
-        compose_frame(tail=1, look_up=True, eye=False), compose_frame(tail=0, look_up=True),
+        compose_frame(tail=0),
+        compose_frame(tail=1, look_up=True),
+        compose_frame(tail=2, look_up=True),
+        compose_frame(tail=1, look_up=True, eye=False),
+        compose_frame(tail=0, look_up=True),
         compose_frame(tail=1),
     ],
     "tool": [
-        compose_frame(wing=WING_FOLD, tail=0), compose_frame(wing=WING_MID, tail=1),
-        compose_frame(wing=WING_UP, tail=2), compose_frame(wing=WING_MID, tail=1),
-        compose_frame(wing=WING_DOWN, tail=0), compose_frame(wing=WING_MID, tail=1),
+        compose_frame(wing=WING_FOLD, tail=0),
+        compose_frame(wing=WING_MID, tail=1),
+        compose_frame(wing=WING_UP, tail=2),
+        compose_frame(wing=WING_MID, tail=1),
+        compose_frame(wing=WING_DOWN, tail=0),
+        compose_frame(wing=WING_MID, tail=1),
     ],
     "error": [
-        compose_frame(wing=WING_UP, tail=0, dx=-1), compose_frame(wing=WING_UP, tail=1, dx=1),
-        compose_frame(wing=WING_UP, tail=2, dx=-1), compose_frame(wing=WING_UP, tail=0, dx=1),
+        compose_frame(wing=WING_UP, tail=0, dx=-1),
+        compose_frame(wing=WING_UP, tail=1, dx=1),
+        compose_frame(wing=WING_UP, tail=2, dx=-1),
+        compose_frame(wing=WING_UP, tail=0, dx=1),
         compose_frame(wing=WING_UP, tail=1, eye=False),
     ],
     "done": [
-        compose_frame(wing=WING_MID, tail=1), compose_frame(wing=WING_UP, tail=2),
-        compose_frame(wing=WING_UP, tail=0, look_up=True), compose_frame(wing=WING_MID, tail=1),
-        compose_frame(wing=WING_DOWN, tail=2), compose_frame(tail=0),
+        compose_frame(wing=WING_MID, tail=1),
+        compose_frame(wing=WING_UP, tail=2),
+        compose_frame(wing=WING_UP, tail=0, look_up=True),
+        compose_frame(wing=WING_MID, tail=1),
+        compose_frame(wing=WING_DOWN, tail=2),
+        compose_frame(tail=0),
     ],
 }
 SEQUENCES["writing"] = SEQUENCES["tool"]
@@ -256,8 +301,9 @@ class PetitPhenix(Static):
             # Pause entre deux cycles de repos, comme la mascotte de Vibe.
             if self._timer is not None:
                 self._timer.stop()
-            self._timer = self.set_timer(random.uniform(IDLE_PAUSE_MIN_S, IDLE_PAUSE_MAX_S),
-                                         lambda: self._schedule(FRAME_S))
+            self._timer = self.set_timer(
+                random.uniform(IDLE_PAUSE_MIN_S, IDLE_PAUSE_MAX_S), lambda: self._schedule(FRAME_S)
+            )
 
     def render_plain(self) -> str:
         return str(render_frame(self._frame, colored=False))

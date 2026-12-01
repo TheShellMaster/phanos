@@ -1,0 +1,33 @@
+import subprocess
+import sys
+
+
+def run(*args, env=None):
+    return subprocess.run(
+        [sys.executable, "-m", "phanos.cli", *args], capture_output=True, text=True, env=env, timeout=60
+    )
+
+
+def test_help_lists_subcommands():
+    r = run("--help")
+    assert r.returncode == 0 and "phanos serve" in r.stdout and "uninstall" in r.stdout
+
+
+def test_version():
+    from phanos import __version__
+
+    r = run("--version")
+    assert __version__ in r.stdout
+
+
+def test_serve_refuses_public_host_without_token(monkeypatch):
+    monkeypatch.delenv("PHANOS_SERVER_TOKEN", raising=False)
+    r = run("serve", "--host", "0.0.0.0", "--port", "0")
+    assert r.returncode != 0 and "jeton" in (r.stderr + r.stdout)
+
+
+def test_version_tuple():
+    from phanos.lifecycle import _version_tuple
+
+    assert _version_tuple("0.10.0") > _version_tuple("0.9.3")
+    assert _version_tuple("v1.2.3rc1") == (1, 2, 3)

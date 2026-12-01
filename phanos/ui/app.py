@@ -21,10 +21,43 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.suggester import Suggester
 from textual.widgets import Input, Static
 
-SLASH_COMMANDS = ["/help", "/model", "/models", "/free", "/agent", "/todo", "/provider", "/connect",
-                  "/new", "/clear", "/sessions", "/resume", "/rename", "/fork", "/undo", "/redo",
-                  "/copy", "/export", "/compact", "/editor", "/init", "/details", "/status", "/mcp",
-                  "/exit", "/quit"]
+from phanos.core.providers import ModelEntry, ProviderCatalog
+from phanos.engine import PhanosEngine
+from phanos.engine.prompt import SUMMARY_PREFIX
+from phanos.ui.modals import ActionMenuModal, ModelSelectModal, PermissionModal, ProviderManagerModal, SessionListModal
+from phanos.ui.widgets.claude_tools.star_spinner import ClaudeStarSpinner
+from phanos.ui.widgets.claude_tools.tool_call_widget import ClaudeToolWidget
+from phanos.ui.widgets.phoenix.banner import PhanosBanner
+from phanos.ui.widgets.sidebar import Sidebar, render_sidebar
+
+SLASH_COMMANDS = [
+    "/help",
+    "/model",
+    "/models",
+    "/free",
+    "/agent",
+    "/todo",
+    "/provider",
+    "/connect",
+    "/new",
+    "/clear",
+    "/sessions",
+    "/resume",
+    "/rename",
+    "/fork",
+    "/undo",
+    "/redo",
+    "/copy",
+    "/export",
+    "/compact",
+    "/editor",
+    "/init",
+    "/details",
+    "/status",
+    "/mcp",
+    "/exit",
+    "/quit",
+]
 
 
 INIT_PROMPT = (
@@ -51,23 +84,17 @@ class PromptSuggester(Suggester):
         base = self.root / (partial.rsplit("/", 1)[0] if "/" in partial else "")
         stem = partial.rsplit("/", 1)[-1]
         try:
-            names = sorted(n.name + ("/" if n.is_dir() else "") for n in base.iterdir()
-                           if n.name.startswith(stem) and not n.name.startswith("."))
+            names = sorted(
+                n.name + ("/" if n.is_dir() else "")
+                for n in base.iterdir()
+                if n.name.startswith(stem) and not n.name.startswith(".")
+            )
         except OSError:
             return None
         if not names or names[0] == stem:
             return None
         prefix = partial.rsplit("/", 1)[0] + "/" if "/" in partial else ""
         return value[: len(value) - len(word)] + "@" + prefix + names[0]
-
-from phanos.engine import PhanosEngine
-from phanos.engine.prompt import SUMMARY_PREFIX
-from phanos.core.providers import ModelEntry, ProviderCatalog
-from phanos.ui.modals import (ActionMenuModal, ModelSelectModal, PermissionModal, ProviderManagerModal,
-                              SessionListModal)
-from phanos.ui.widgets.claude_tools.star_spinner import ClaudeStarSpinner
-from phanos.ui.widgets.claude_tools.tool_call_widget import ClaudeToolWidget
-from phanos.ui.widgets.phoenix.banner import PhanosBanner
 
 
 class UserMessage(Static):
@@ -162,6 +189,7 @@ class PhanosApp(App[None]):
         Binding("f2", "open_model_modal", "Modèles (/model)", show=True),
         Binding("ctrl+n", "new_session", "Nouvelle session", show=True),
         Binding("f3", "open_sessions", "Sessions", show=True),
+        Binding("ctrl+b", "toggle_sidebar", "Panneau", show=True),
         Binding("f4", "open_editor", "Éditeur", show=True),
         Binding("ctrl+z", "undo", "Annuler", show=False),
         Binding("tab", "toggle_agent", "build/plan", show=True, priority=True),
@@ -203,6 +231,7 @@ class PhanosApp(App[None]):
         self._redo_stack: list[tuple[list[dict[str, Any]], dict[str, Any]]] = []
 
     def compose(self) -> ComposeResult:
+        yield Sidebar(id="sidebar")
         with VerticalScroll(id="main-scroll"):
             yield PhanosBanner(animate=self._animate_phoenix, id="phanos-banner")
         yield ClaudeStarSpinner(id="claude-spinner")
@@ -210,7 +239,7 @@ class PhanosApp(App[None]):
             with Horizontal(id="prompt-container"):
                 yield Static("❯ ", id="prompt-prefix")
                 yield Input(
-                    placeholder="Posez une question, demandez une modification de code, @fichier pour joindre, !commande pour le shell, /help…",
+                    placeholder="Demandez quelque chose…  @fichier joindre · !cmd shell · /help commandes",
                     id="prompt-input",
                     suggester=PromptSuggester(self.project_root),
                 )
@@ -257,15 +286,19 @@ class PhanosApp(App[None]):
 
             self._sync_banner_and_footer()
             self._sse_task = asyncio.create_task(self._consume_sse_events())
+            self._update_task = asyncio.create_task(self._notify_update())
             if not self.catalog.providers:
                 self._append_system_notice(
                     "⚠ Aucun provider détecté. Ajoutez une clé (OPENROUTER_API_KEY, GROQ_API_KEY…) dans ~/.env "
-                    "ou tapez /provider.", is_error=True)
+                    "ou tapez /provider.",
+                    is_error=True,
+                )
         except Exception as exc:
             self._append_system_notice(f"⚠ Erreur d'initialisation du moteur : {exc}", is_error=True)
             self._update_footer(f"Erreur moteur: {exc}")
 
     def _sync_banner_and_footer(self) -> None:
+        self.refresh_sidebar()
         banner = self.query_one("#phanos-banner", PhanosBanner)
         banner.active_model = self.current_model.full_id
         banner.is_promo_free = self.current_model.is_promo_free
@@ -345,13 +378,13 @@ class PhanosApp(App[None]):
             rel = path.relative_to(self.project_root)
             if path.is_dir():
                 listing = "\n".join(sorted(p.name + ("/" if p.is_dir() else "") for p in path.iterdir()))
-                attached.append(f"<dossier chemin=\"{rel}\">\n{listing}\n</dossier>")
+                attached.append(f'<dossier chemin="{rel}">\n{listing}\n</dossier>')
             else:
                 try:
                     body = path.read_text(errors="replace")[:60_000]
                 except OSError:
                     continue
-                attached.append(f"<fichier chemin=\"{rel}\">\n{body}\n</fichier>")
+                attached.append(f'<fichier chemin="{rel}">\n{body}\n</fichier>')
         if attached:
             self._append_system_notice(f"📎 {len(attached)} élément(s) joint(s)")
             return text + "\n\n" + "\n\n".join(attached)
@@ -364,11 +397,11 @@ class PhanosApp(App[None]):
             return
         self._append_user_message("!" + command)
         proc = await asyncio.create_subprocess_shell(
-            command, cwd=self.project_root,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            command, cwd=self.project_root, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+        )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             proc.kill()
             self._append_system_notice("✗ Commande arrêtée après 120 s", is_error=True)
             return
@@ -427,9 +460,7 @@ class PhanosApp(App[None]):
                 if found is not None:
                     self.current_model = found
                     self._sync_banner_and_footer()
-                    self._append_system_notice(
-                        f"✦ Modèle actif changé vers : {found.full_id} [{found.badge}]"
-                    )
+                    self._append_system_notice(f"✦ Modèle actif changé vers : {found.full_id} [{found.badge}]")
                 elif "/" in arg:
                     pid, mid = arg.split("/", 1)
                     self.current_model = ModelEntry(provider_id=pid, provider_name=pid, model_id=mid, display_name=mid)
@@ -567,6 +598,42 @@ class PhanosApp(App[None]):
         )
 
     # ------------------------------------------------------------------ sessions & messages
+    async def _notify_update(self) -> None:
+        """Vérification de mise à jour en arrière-plan (au plus une requête réseau par jour)."""
+        from phanos.lifecycle import check_for_update
+
+        try:
+            msg = await asyncio.to_thread(check_for_update)
+        except Exception:
+            return
+        if msg:
+            self._append_system_notice(f"⬆ {msg}")
+
+    def action_toggle_sidebar(self) -> None:
+        sb = self.query_one("#sidebar", Sidebar)
+        sb.toggle_class("-hidden")
+        self._sidebar_pref = not sb.has_class("-hidden")
+        self.refresh_sidebar()
+
+    def on_resize(self, event: Any) -> None:
+        sb = self.query_one("#sidebar", Sidebar)
+        sb.set_class(event.size.width < 110 or not getattr(self, "_sidebar_pref", True), "-hidden")
+
+    def refresh_sidebar(self) -> None:
+        if not self.session_id:
+            return
+        try:
+            sb = self.query_one("#sidebar", Sidebar)
+        except Exception:
+            return
+        if sb.has_class("-hidden"):
+            return
+        info = self.client.session_info(self.session_id)
+        m = self.current_model
+        mi = self.client.registry.find(m.effective_backend_provider_id, m.model_id)
+        limit = mi.context if mi else 128_000
+        sb.update(render_sidebar(info, m.full_id, bool(m.is_promo_free or (mi and mi.free)), limit))
+
     async def _clear_conversation(self) -> None:
         self._part_types.clear()
         self._text_widgets.clear()
@@ -636,9 +703,12 @@ class PhanosApp(App[None]):
 
     async def open_message_menu(self, widget: Static) -> None:
         if isinstance(widget, UserMessage):
-            actions = [("copy", "Copier le message"), ("edit", "Modifier et renvoyer"),
-                       ("revert", "Revenir avant ce message (le retirer avec la suite)"),
-                       ("fork", "Bifurquer : nouvelle session jusqu'à ce message")]
+            actions = [
+                ("copy", "Copier le message"),
+                ("edit", "Modifier et renvoyer"),
+                ("revert", "Revenir avant ce message (le retirer avec la suite)"),
+                ("fork", "Bifurquer : nouvelle session jusqu'à ce message"),
+            ]
             title, text = "Options du message", widget.text
         else:
             actions = [("copy", "Copier la réponse"), ("export", "Exporter toute la conversation (Markdown)")]
@@ -672,8 +742,11 @@ class PhanosApp(App[None]):
         self._redo_stack.append((removed, redo))
         await self._render_history()
         files = redo.get("files") or []
-        detail = (f" · {len(files)} fichier(s) restauré(s) : {', '.join(files[:5])}{'…' if len(files) > 5 else ''}"
-                  if files else " · aucun fichier à restaurer")
+        detail = (
+            f" · {len(files)} fichier(s) restauré(s) : {', '.join(files[:5])}{'…' if len(files) > 5 else ''}"
+            if files
+            else " · aucun fichier à restaurer"
+        )
         self._append_system_notice(f"↶ Annulé (/redo pour rétablir){detail}")
         return True
 
@@ -690,7 +763,7 @@ class PhanosApp(App[None]):
         removed, redo = self._redo_stack.pop()
         files = await asyncio.to_thread(self.client.restore_messages, self.session_id, removed, redo)
         await self._render_history()
-        self._append_system_notice(f"↷ Rétabli" + (f" · {len(files)} fichier(s)" if files else ""))
+        self._append_system_notice("↷ Rétabli" + (f" · {len(files)} fichier(s)" if files else ""))
 
     async def _fork(self, turn: int | None) -> None:
         if self.is_busy:
@@ -705,7 +778,9 @@ class PhanosApp(App[None]):
     def _copy(self, text: str, label: str) -> None:
         self.copy_to_clipboard(text)
         try:
-            import shutil, subprocess
+            import shutil
+            import subprocess
+
             for tool in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
                 if shutil.which(tool[0]):
                     subprocess.run(tool, input=text.encode(), timeout=3, check=False)
@@ -733,8 +808,9 @@ class PhanosApp(App[None]):
     async def _compact(self) -> None:
         self._set_busy_state(True, status_label="Compaction…")
         try:
-            ok = await self.client.compact_now(self.session_id, self.current_model.effective_backend_provider_id,
-                                               self.current_model.model_id)
+            ok = await self.client.compact_now(
+                self.session_id, self.current_model.effective_backend_provider_id, self.current_model.model_id
+            )
         except Exception as exc:
             self._append_system_notice(f"✗ Compaction impossible : {exc}", is_error=True)
             ok = None
@@ -747,7 +823,11 @@ class PhanosApp(App[None]):
             self._append_system_notice("Historique trop court pour être compacté.")
 
     def action_open_editor(self) -> None:
-        import os, shlex, subprocess, tempfile
+        import os
+        import shlex
+        import subprocess
+        import tempfile
+
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"
         inp = self.query_one("#prompt-input", Input)
         with tempfile.NamedTemporaryFile("w+", suffix=".md", delete=False) as f:
@@ -768,9 +848,7 @@ class PhanosApp(App[None]):
                 self.current_model = selected
                 self.client.remember_model(selected.full_id)
                 self._sync_banner_and_footer()
-                self._append_system_notice(
-                    f"✦ Modèle sélectionné : {selected.full_id} ({selected.badge})"
-                )
+                self._append_system_notice(f"✦ Modèle sélectionné : {selected.full_id} ({selected.badge})")
             self.query_one("#prompt-input", Input).focus()
 
         self.push_screen(
@@ -918,6 +996,11 @@ class PhanosApp(App[None]):
             elif etype == "todo.updated":
                 if props.get("sessionID") == self.session_id:
                     self._show_todos(props.get("todos") or [])
+                    self.refresh_sidebar()
+
+            elif etype in ("session.usage", "session.files"):
+                if props.get("sessionID") == self.session_id:
+                    self.refresh_sidebar()
 
             elif etype == "session.compacted":
                 if props.get("sessionID") == self.session_id:

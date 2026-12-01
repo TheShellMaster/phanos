@@ -5,23 +5,22 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from rich.console import Console
 from rich.text import Text
 
 from phanos import __version__
-from phanos.engine import PhanosEngine
 from phanos.core.providers import ModelEntry, ProviderCatalog
+from phanos.engine import PhanosEngine
 from phanos.ui.app import PhanosApp
 from phanos.ui.widgets.claude_tools.tool_call_widget import (
     BULLET_CHAR,
     TREE_CONNECTOR,
     format_tool_header,
 )
-from phanos.ui.widgets.phoenix.petit_phenix import render_frame
-from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS
+from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS, render_frame
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
             "🔥 Phanos CLI — Agent IA en terminal avec avatar Phénix Braille mobile, "
             "moteur agentique intégré, modèles gratuits et affichage d'outils en temps réel."
         ),
+        epilog=SUBCOMMANDS_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "project_dir",
@@ -68,14 +69,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Lister tous les modèles découverts (providers connectés) et quitter",
     )
-    parser.add_argument("--sessions", action="store_true",
-                        help="Lister les sessions enregistrées du répertoire et quitter")
-    parser.add_argument("--export", metavar="SESSION", default=None,
-                        help="Exporter une session (identifiant ou 'last') et quitter")
-    parser.add_argument("-f", "--format", choices=["md", "json"], default="md",
-                        help="Format d'export (défaut : md)")
-    parser.add_argument("-o", "--output", default=None,
-                        help="Fichier de sortie de l'export (défaut : sortie standard)")
+    parser.add_argument(
+        "--sessions", action="store_true", help="Lister les sessions enregistrées du répertoire et quitter"
+    )
+    parser.add_argument(
+        "--export", metavar="SESSION", default=None, help="Exporter une session (identifiant ou 'last') et quitter"
+    )
+    parser.add_argument("-f", "--format", choices=["md", "json"], default="md", help="Format d'export (défaut : md)")
+    parser.add_argument("-o", "--output", default=None, help="Fichier de sortie de l'export (défaut : sortie standard)")
     parser.add_argument(
         "--version",
         action="version",
@@ -100,7 +101,11 @@ async def _list_models_cli(project_dir: str) -> int:
             f"([#7EC699]{len(catalog.providers)} providers connectés[/], [#F4ECE1]{len(models)} modèles découverts[/])\n"
         )
         for entry in models:
-            badge = "[bold #151412 on #7EC699] GRATUIT [/]" if entry.is_promo_free else f"[#D9AE62][{entry.provider_name}][/]"
+            badge = (
+                "[bold #151412 on #7EC699] GRATUIT [/]"
+                if entry.is_promo_free
+                else f"[#D9AE62][{entry.provider_name}][/]"
+            )
             tools = "[#7EC699]🛠 tools[/]" if entry.supports_tool_call else ""
             reason = "[#66D9EF]🧠 reasoning[/]" if entry.supports_reasoning else ""
             console.print(f"  • [bold #F4ECE1]{entry.full_id:<44}[/] {badge} {tools} {reason}")
@@ -217,6 +222,7 @@ async def _run_single_prompt_cli(
 
 def _sessions_cli(project_dir: str) -> int:
     import time
+
     engine = PhanosEngine(project_dir=project_dir)
     sessions = engine.store.list(engine.project_dir)
     if not sessions:
@@ -249,7 +255,50 @@ def _export_cli(project_dir: str, sid: str, fmt: str, output: str | None) -> int
     return 0
 
 
+SUBCOMMANDS_HELP = """Sous-commandes :
+  phanos upgrade                 met à jour Phanos
+  phanos uninstall [--purge] [-y]  désinstalle (--purge : sessions et configuration)
+  phanos doctor                  diagnostic de l'installation
+  phanos serve [--host H] [--port P] [--token T] [DOSSIER]  API HTTP locale"""
+
+
+def _subcommand(argv: list[str]) -> int | None:
+    if not argv or argv[0] not in ("upgrade", "uninstall", "doctor", "serve"):
+        return None
+    from phanos import lifecycle
+
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "upgrade":
+        return lifecycle.upgrade()
+    if cmd == "doctor":
+        return lifecycle.doctor()
+    if cmd == "uninstall":
+        sp = argparse.ArgumentParser(prog="phanos uninstall")
+        sp.add_argument("--purge", action="store_true")
+        sp.add_argument("-y", "--yes", action="store_true")
+        a = sp.parse_args(rest)
+        return lifecycle.uninstall(a.purge, a.yes)
+    sp = argparse.ArgumentParser(prog="phanos serve", description="API HTTP locale (JSON + SSE).")
+    sp.add_argument("project_dir", nargs="?", default=".")
+    sp.add_argument("--host", default="127.0.0.1")
+    sp.add_argument("--port", type=int, default=4317)
+    sp.add_argument("--token", default=None)
+    a = sp.parse_args(rest)
+    import asyncio
+
+    from phanos.server import serve
+
+    try:
+        asyncio.run(serve(os.path.abspath(a.project_dir), a.host, a.port, a.token))
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def main() -> None:
+    code = _subcommand(sys.argv[1:])
+    if code is not None:
+        raise SystemExit(code)
     parser = build_parser()
     args = parser.parse_args()
     project_dir = os.path.abspath(args.project_dir)

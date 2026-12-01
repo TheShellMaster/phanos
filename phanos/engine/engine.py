@@ -24,7 +24,7 @@ from typing import Any
 
 from phanos import __version__
 from phanos.engine.config import Config, data_dir
-from phanos.engine.llm import LLMError, ProviderRegistry
+from phanos.engine.llm import LLMError, ProviderRegistry, usage_cost
 from phanos.engine.permission import PermissionPolicy
 from phanos.engine.prompt import (
     AGENTS,
@@ -61,11 +61,23 @@ class Session:
         self.read_files: set[str] = set()
         self.agent = "build"
         self.snapshots: list[str | None] = []  # un instantané par demande de l'utilisateur
+        self.usage: dict[str, float] = {"input": 0, "output": 0, "cost": 0.0, "context": 0}
+        self.modified: list[str] = []  # fichiers modifiés par l'agent dans cette session
 
     def to_json(self) -> dict[str, Any]:
-        return {"id": self.id, "directory": self.directory, "title": self.title, "created": self.created,
-                "updated": self.updated, "messages": self.messages, "todos": self.todos, "agent": self.agent,
-                "snapshots": self.snapshots}
+        return {
+            "id": self.id,
+            "directory": self.directory,
+            "title": self.title,
+            "created": self.created,
+            "updated": self.updated,
+            "messages": self.messages,
+            "todos": self.todos,
+            "agent": self.agent,
+            "snapshots": self.snapshots,
+            "usage": self.usage,
+            "modified": self.modified,
+        }
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Session:
@@ -76,11 +88,17 @@ class Session:
         s.todos = list(data.get("todos") or [])
         s.agent = str(data.get("agent") or "build")
         s.snapshots = list(data.get("snapshots") or [])
+        s.usage.update(data.get("usage") or {})
+        s.modified = list(data.get("modified") or [])
         return s
 
     def info(self) -> dict[str, Any]:
-        return {"id": self.id, "title": self.title, "directory": self.directory,
-                "time": {"created": self.created, "updated": self.updated}}
+        return {
+            "id": self.id,
+            "title": self.title,
+            "directory": self.directory,
+            "time": {"created": self.created, "updated": self.updated},
+        }
 
 
 class SessionStore:
@@ -165,32 +183,51 @@ class PhanosEngine:
         providers = []
         for pid, models in self.registry.models.items():
             spec = specs.get(pid)
-            providers.append({
-                "id": pid, "name": spec.name if spec else pid,
-                "models": {m.id: {"name": m.name, "cost": {"input": 0 if m.free else 1},
-                                  "tool_call": m.tools, "reasoning": m.reasoning,
-                                  "limit": {"context": m.context}} for m in models},
-            })
+            providers.append(
+                {
+                    "id": pid,
+                    "name": spec.name if spec else pid,
+                    "models": {
+                        m.id: {
+                            "name": m.name,
+                            "cost": {"input": 0 if m.free else 1},
+                            "tool_call": m.tools,
+                            "reasoning": m.reasoning,
+                            "limit": {"context": m.context},
+                        }
+                        for m in models
+                    },
+                }
+            )
         return {"providers": providers, "default": {}}
 
     async def get_all_providers(self) -> dict[str, Any]:
         connected = {s.id for s in self.registry.connected()}
-        return {"all": [{"id": s.id, "name": s.name, "env": s.env, "api": s.base_url}
-                        for s in self.registry.specs().values()],
-                "connected": sorted(connected)}
+        return {
+            "all": [
+                {"id": s.id, "name": s.name, "env": s.env, "api": s.base_url} for s in self.registry.specs().values()
+            ],
+            "connected": sorted(connected),
+        }
 
     async def set_provider_api_key(self, provider_id: str, api_key: str) -> bool:
         self.config.set_api_key(provider_id, api_key)
         await self.registry.refresh(force=True)
         return True
 
-    async def add_custom_openai_provider(self, provider_id: str, display_name: str, base_url: str,
-                                         api_key: str, model_ids: list[str]) -> bool:
+    async def add_custom_openai_provider(
+        self, provider_id: str, display_name: str, base_url: str, api_key: str, model_ids: list[str]
+    ) -> bool:
         if api_key:
             self.config.set_api_key(provider_id, api_key)
-        self.config.save_custom_provider(provider_id, {
-            "name": display_name or provider_id, "options": {"baseURL": base_url},
-            "models": {m: {"name": m} for m in model_ids if m.strip()}})
+        self.config.save_custom_provider(
+            provider_id,
+            {
+                "name": display_name or provider_id,
+                "options": {"baseURL": base_url},
+                "models": {m: {"name": m} for m in model_ids if m.strip()},
+            },
+        )
         await self.registry.refresh(force=True)
         return True
 
@@ -234,19 +271,31 @@ class PhanosEngine:
         return bool(task and not task.done())
 
     def _user_positions(self, s: Session) -> list[int]:
-        return [i for i, m in enumerate(s.messages)
-                if m.get("role") == "user" and not str(m.get("content") or "").startswith(SUMMARY_PREFIX)]
+        return [
+            i
+            for i, m in enumerate(s.messages)
+            if m.get("role") == "user" and not str(m.get("content") or "").startswith(SUMMARY_PREFIX)
+        ]
 
     def session_info(self, session_id: str) -> dict[str, Any]:
         s = self._session(session_id)
-        return {**s.info(), "messages": len(s.messages), "turns": len(self._user_positions(s))}
+        return {
+            **s.info(),
+            "messages": len(s.messages),
+            "turns": len(self._user_positions(s)),
+            "usage": dict(s.usage),
+            "modified": list(s.modified),
+            "todos": list(s.todos),
+            "agent": s.agent,
+        }
 
     def history(self, session_id: str) -> list[dict[str, Any]]:
         """Messages bruts de la session (pour réafficher une session reprise)."""
         return list(self._session(session_id).messages)
 
-    def truncate_at_turn(self, session_id: str, turn: int,
-                         restore_files: bool = True) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    def truncate_at_turn(
+        self, session_id: str, turn: int, restore_files: bool = True
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Supprime le tour `turn` (0 = première demande) et tout ce qui suit, et restaure les fichiers
         dans l'état d'avant cette demande. Renvoie (messages retirés, infos de rétablissement)."""
         if self.is_running(session_id):
@@ -260,14 +309,16 @@ class PhanosEngine:
         if restore_files and tree:
             redo["tree"] = self.snap.take()
             redo["files"] = self.snap.restore(tree)
-        removed = s.messages[pos[turn]:]
-        del s.messages[pos[turn]:]
+        removed = s.messages[pos[turn] :]
+        del s.messages[pos[turn] :]
         del s.snapshots[turn:]
         self.store.save(s)
         return removed, redo
 
-    def restore_messages(self, session_id: str, messages: list[dict[str, Any]],
-                         redo: dict[str, Any] | None = None) -> list[str]:
+    def restore_messages(
+        self, session_id: str, messages: list[dict[str, Any]], redo: dict[str, Any] | None = None
+    ) -> list[str]:
+        """Rétablit des messages retirés par undo (et leurs fichiers). Renvoie les fichiers rétablis."""
         s = self._session(session_id)
         files: list[str] = []
         if redo:
@@ -276,6 +327,7 @@ class PhanosEngine:
             s.snapshots.extend(redo.get("snapshots") or [])
         s.messages.extend(messages)
         self.store.save(s)
+        return files
 
     def fork_session(self, session_id: str, turn: int | None = None) -> dict[str, Any]:
         """Nouvelle session contenant l'historique jusqu'au tour `turn` exclu (tout si None)."""
@@ -310,17 +362,25 @@ class PhanosEngine:
             return False
         summary = ""
         async for kind, value in self.registry.stream_chat(
-                provider_id, model_id,
-                [{"role": "system", "content": "Vous résumez une session de développement."}, *head,
-                 {"role": "user", "content": COMPACTION_PROMPT}]):
+            provider_id,
+            model_id,
+            [
+                {"role": "system", "content": "Vous résumez une session de développement."},
+                *head,
+                {"role": "user", "content": COMPACTION_PROMPT},
+            ],
+        ):
             if kind == "text":
                 summary += value
         if not summary.strip():
             return False
-        tail = s.messages[len(head):]
-        s.messages[:] = [{"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
-                         {"role": "assistant", "content": "Compris, je reprends à partir de ce point."}, *tail]
-        s.snapshots = s.snapshots[-sum(1 for m in tail if m.get("role") == "user"):] if tail else []
+        tail = s.messages[len(head) :]
+        s.messages[:] = [
+            {"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
+            {"role": "assistant", "content": "Compris, je reprends à partir de ce point."},
+            *tail,
+        ]
+        s.snapshots = s.snapshots[-sum(1 for m in tail if m.get("role") == "user") :] if tail else []
         self.store.save(s)
         return len(s.messages) < before
 
@@ -329,13 +389,20 @@ class PhanosEngine:
         if fmt == "json":
             return json.dumps(s.to_json(), ensure_ascii=False, indent=2)
         date = time.strftime("%d/%m/%Y %H:%M", time.localtime(s.created))
-        out = [f"# {s.title}", "", f"- Session : `{s.id}`", f"- Dossier : `{s.directory}`",
-               f"- Créée le : {date}", f"- Agent : {s.agent}", ""]
+        out = [
+            f"# {s.title}",
+            "",
+            f"- Session : `{s.id}`",
+            f"- Dossier : `{s.directory}`",
+            f"- Créée le : {date}",
+            f"- Agent : {s.agent}",
+            "",
+        ]
         for m in s.messages:
             role, content = m.get("role"), str(m.get("content") or "")
             if role == "user":
                 if content.startswith(SUMMARY_PREFIX):
-                    out += ["## Résumé (compaction)", "", content[len(SUMMARY_PREFIX):].strip(), ""]
+                    out += ["## Résumé (compaction)", "", content[len(SUMMARY_PREFIX) :].strip(), ""]
                 else:
                     out += ["## Vous", "", content, ""]
             elif role == "assistant":
@@ -343,7 +410,14 @@ class PhanosEngine:
                     out += ["## Phanos", "", content, ""]
                 for c in m.get("tool_calls") or []:
                     fn = c.get("function") or {}
-                    out += [f"**Outil** `{fn.get('name', '?')}`", "", "```json", str(fn.get("arguments", "")), "```", ""]
+                    out += [
+                        f"**Outil** `{fn.get('name', '?')}`",
+                        "",
+                        "```json",
+                        str(fn.get("arguments", "")),
+                        "```",
+                        "",
+                    ]
             elif role == "tool":
                 body = content if len(content) < 4000 else content[:4000] + "\n[…tronqué]"
                 out += ["<details><summary>Résultat</summary>", "", "```", body, "```", "", "</details>", ""]
@@ -355,22 +429,22 @@ class PhanosEngine:
             self._policies.pop(session_id, None)
 
     # ------------------------------------------------------------------ requêtes
-    async def send_prompt_async(self, session_id: str, text: str, provider_id: str, model_id: str,
-                                agent: str | None = None) -> None:
+    async def send_prompt_async(
+        self, session_id: str, text: str, provider_id: str, model_id: str, agent: str | None = None
+    ) -> None:
         if session_id in self._running and not self._running[session_id].done():
             raise RuntimeError("Une génération est déjà en cours dans cette session.")
         session = self._session(session_id)
         if agent:
             self.set_agent(session_id, agent)
         self._aborts[session_id] = asyncio.Event()
-        self._running[session_id] = asyncio.create_task(
-            self._run_prompt(session, text, provider_id, model_id))
+        self._running[session_id] = asyncio.create_task(self._run_prompt(session, text, provider_id, model_id))
 
     async def abort_session(self, session_id: str) -> bool:
         ev = self._aborts.get(session_id)
         if ev:
             ev.set()
-        for pid, (fut, sid, *_rest) in list(self._pending_perms.items()):
+        for _pid, (fut, sid, *_rest) in list(self._pending_perms.items()):
             if sid == session_id and not fut.done():
                 fut.set_result("reject")
         task = self._running.get(session_id)
@@ -407,21 +481,44 @@ class PhanosEngine:
         if session.title == "Nouvelle session":
             session.title = " ".join(text.split())[:60]
         try:
-            await self._loop(session, AGENTS.get(session.agent, AGENTS["build"]), session.messages,
-                             provider_id, model_id, self._aborts[sid], emit=True)
+            await self._loop(
+                session,
+                AGENTS.get(session.agent, AGENTS["build"]),
+                session.messages,
+                provider_id,
+                model_id,
+                self._aborts[sid],
+                emit=True,
+            )
         except asyncio.CancelledError:
             pass
         except Exception as exc:  # erreur fournisseur ou interne : on l'affiche, la session reste utilisable
-            self.publish("message.updated", {"info": {
-                "id": _id("msg"), "sessionID": sid, "role": "assistant",
-                "error": {"data": {"message": str(exc)}}}})
+            self.publish(
+                "message.updated",
+                {
+                    "info": {
+                        "id": _id("msg"),
+                        "sessionID": sid,
+                        "role": "assistant",
+                        "error": {"data": {"message": str(exc)}},
+                    }
+                },
+            )
         finally:
             self.store.save(session)
             self.publish("session.status", {"sessionID": sid, "status": {"type": "idle"}})
 
-    async def _loop(self, session: Session, agent: AgentSpec, messages: list[dict[str, Any]],
-                    provider_id: str, model_id: str, abort: asyncio.Event, emit: bool,
-                    progress: Any = None) -> str:
+    async def _loop(
+        self,
+        session: Session,
+        agent: AgentSpec,
+        messages: list[dict[str, Any]],
+        provider_id: str,
+        model_id: str,
+        abort: asyncio.Event,
+        emit: bool,
+        progress: Any = None,
+    ) -> str:
         """Boucle agent. Renvoie le dernier texte de l'assistant (utile aux sous-agents)."""
         sid = session.id
         tools = [TOOLS[n].schema() for n in agent.tools if n in TOOLS]
@@ -438,18 +535,25 @@ class PhanosEngine:
                 await self._compact(session, messages, provider_id, model_id, emit)
 
             final_step = step == agent.max_steps - 1
-            system = build_system_prompt(agent, self.project_dir)
+            system = build_system_prompt(agent, self.project_dir, session.todos if emit else None)
             if final_step:
-                system += ("\n\nNombre maximal d'étapes atteint : n'appelez plus d'outil. Résumez ce qui a été "
-                           "fait et ce qu'il reste à faire.")
+                system += (
+                    "\n\nNombre maximal d'étapes atteint : n'appelez plus d'outil. Résumez ce qui a été "
+                    "fait et ce qu'il reste à faire."
+                )
             msg_id = _id("msg")
             text_part, reason_part = "", ""
             text_buf, reason_buf = "", ""
             calls: list[dict[str, Any]] = []
+            step_usage: dict[str, Any] | None = None
 
             async for kind, value in self.registry.stream_chat(
-                    provider_id, model_id, [{"role": "system", "content": system}, *messages],
-                    tools=None if final_step else tools, temperature=agent.temperature):
+                provider_id,
+                model_id,
+                [{"role": "system", "content": system}, *messages],
+                tools=None if final_step else tools,
+                temperature=agent.temperature,
+            ):
                 if abort.is_set():
                     break
                 if kind == "text":
@@ -458,30 +562,74 @@ class PhanosEngine:
                         self._part(sid, msg_id, {"id": text_part, "type": "text", "text": ""})
                     text_buf += value
                     if emit:
-                        self.publish("message.part.delta", {"sessionID": sid, "messageID": msg_id,
-                                                            "partID": text_part, "field": "text", "delta": value})
+                        self.publish(
+                            "message.part.delta",
+                            {
+                                "sessionID": sid,
+                                "messageID": msg_id,
+                                "partID": text_part,
+                                "field": "text",
+                                "delta": value,
+                            },
+                        )
                 elif kind == "reasoning":
                     if emit and not reason_part:
                         reason_part = _id("prt")
                         self._part(sid, msg_id, {"id": reason_part, "type": "reasoning", "text": ""})
                     reason_buf += value
                     if emit:
-                        self.publish("message.part.delta", {"sessionID": sid, "messageID": msg_id,
-                                                            "partID": reason_part, "field": "text", "delta": value})
+                        self.publish(
+                            "message.part.delta",
+                            {
+                                "sessionID": sid,
+                                "messageID": msg_id,
+                                "partID": reason_part,
+                                "field": "text",
+                                "delta": value,
+                            },
+                        )
                 elif kind == "tool_call":
                     calls.append(value)
                 elif kind == "usage":
-                    total_out += int(value.get("completion_tokens") or 0)
+                    # certains providers renvoient l'usage plusieurs fois : on garde le dernier
+                    step_usage = value
                     if emit:
-                        self.publish("message.updated", {"info": {
-                            "id": msg_id, "sessionID": sid, "role": "assistant",
-                            "tokens": {"input": int(value.get("prompt_tokens") or 0), "output": total_out}}})
+                        self.publish(
+                            "message.updated",
+                            {
+                                "info": {
+                                    "id": msg_id,
+                                    "sessionID": sid,
+                                    "role": "assistant",
+                                    "tokens": {
+                                        "input": int(value.get("prompt_tokens") or 0),
+                                        "output": total_out + int(value.get("completion_tokens") or 0),
+                                    },
+                                }
+                            },
+                        )
+
+            if step_usage:
+                p_tok = int(step_usage.get("prompt_tokens") or 0)
+                c_tok = int(step_usage.get("completion_tokens") or 0)
+                total_out += c_tok
+                u = session.usage
+                u["input"] += p_tok
+                u["output"] += c_tok
+                u["cost"] += usage_cost(model_info, p_tok, c_tok)
+                u["context"] = p_tok + c_tok
+                self.publish("session.usage", {"sessionID": sid, "usage": dict(u), "contextLimit": context_limit})
 
             assistant: dict[str, Any] = {"role": "assistant", "content": text_buf or None}
             if calls:
-                assistant["tool_calls"] = [{"id": c["id"], "type": "function",
-                                            "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
-                                           for c in calls]
+                assistant["tool_calls"] = [
+                    {
+                        "id": c["id"],
+                        "type": "function",
+                        "function": {"name": c["name"], "arguments": c["arguments"] or "{}"},
+                    }
+                    for c in calls
+                ]
             messages.append(assistant)
             if text_buf.strip():
                 last_text = text_buf
@@ -499,8 +647,18 @@ class PhanosEngine:
             results: dict[str, str | None] = {}
 
             async def collect(call: dict[str, Any]) -> None:
-                results[call["id"]] = await self._execute_tool(session, agent, call, msg_id, provider_id,
-                                                               model_id, abort, emit, recent_calls, progress)
+                results[call["id"]] = await self._execute_tool(
+                    session,
+                    agent,
+                    call,
+                    msg_id,
+                    provider_id,
+                    model_id,
+                    abort,
+                    emit,
+                    recent_calls,
+                    progress,
+                )
 
             await asyncio.gather(*(collect(c) for c in calls))
             for c in calls:
@@ -516,12 +674,23 @@ class PhanosEngine:
         return last_text
 
     def _part(self, sid: str, msg_id: str, part: dict[str, Any]) -> None:
-        self.publish("message.part.updated", {"sessionID": sid, "part": {**part, "sessionID": sid,
-                                                                          "messageID": msg_id}})
+        self.publish(
+            "message.part.updated", {"sessionID": sid, "part": {**part, "sessionID": sid, "messageID": msg_id}}
+        )
 
-    async def _execute_tool(self, session: Session, agent: AgentSpec, call: dict[str, Any], msg_id: str,
-                            provider_id: str, model_id: str, abort: asyncio.Event, emit: bool,
-                            recent_calls: list[str], progress: Any) -> str | None:
+    async def _execute_tool(
+        self,
+        session: Session,
+        agent: AgentSpec,
+        call: dict[str, Any],
+        msg_id: str,
+        provider_id: str,
+        model_id: str,
+        abort: asyncio.Event,
+        emit: bool,
+        recent_calls: list[str],
+        progress: Any,
+    ) -> str | None:
         """Exécute un appel d'outil. Renvoie la sortie, ou `None` si l'utilisateur a refusé."""
         sid = session.id
         name = call["name"]
@@ -540,8 +709,11 @@ class PhanosEngine:
 
         def push() -> None:
             if emit:
-                self._part(sid, msg_id, {"id": part_id, "type": "tool", "tool": name, "callID": call["id"],
-                                         "state": dict(state)})
+                self._part(
+                    sid,
+                    msg_id,
+                    {"id": part_id, "type": "tool", "tool": name, "callID": call["id"], "state": dict(state)},
+                )
             elif progress is not None:
                 progress(name, args, state["status"])
 
@@ -560,9 +732,17 @@ class PhanosEngine:
                 self._pending_perms[req_id] = (fut, sid, permission, policy)
                 state["status"] = "pending"
                 push()
-                self.publish("permission.asked", {"id": req_id, "sessionID": sid, "permission": permission,
-                                                  "patterns": patterns, "metadata": metadata,
-                                                  "tool": {"messageID": msg_id, "callID": call["id"]}})
+                self.publish(
+                    "permission.asked",
+                    {
+                        "id": req_id,
+                        "sessionID": sid,
+                        "permission": permission,
+                        "patterns": patterns,
+                        "metadata": metadata,
+                        "tool": {"messageID": msg_id, "callID": call["id"]},
+                    },
+                )
                 reply = await fut
                 state["status"] = "running"
                 push()
@@ -591,14 +771,22 @@ class PhanosEngine:
             child.agent = spec.name
             self._policies[child.id] = policy  # le sous-agent hérite des autorisations
             msgs: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
-            text = await self._loop(child, spec, msgs, provider_id, model_id, abort, emit=False,
-                                    progress=on_progress)
+            text = await self._loop(child, spec, msgs, provider_id, model_id, abort, emit=False, progress=on_progress)
             self._policies.pop(child.id, None)
             return text or "(le sous-agent n'a rien renvoyé)"
 
-        ctx = ToolContext(project_dir=self.project_dir, session_id=sid, call_id=call["id"], agent=agent.name,
-                          abort=abort, ask=ask, update=update, read_files=session.read_files,
-                          todos=session.todos, run_subagent=run_subagent)
+        ctx = ToolContext(
+            project_dir=self.project_dir,
+            session_id=sid,
+            call_id=call["id"],
+            agent=agent.name,
+            abort=abort,
+            ask=ask,
+            update=update,
+            read_files=session.read_files,
+            todos=session.todos,
+            run_subagent=run_subagent,
+        )
         try:
             if bad_json:
                 raise ToolError("Arguments JSON invalides : renvoyez un objet JSON valide.")
@@ -609,9 +797,17 @@ class PhanosEngine:
             if recent_calls[-DOOM_LOOP_THRESHOLD:] == [signature] * DOOM_LOOP_THRESHOLD:
                 await ask("doom_loop", [name], {"tool": name, "input": args})
             result = await TOOLS[name].run(args, ctx)
-            state.update(status="completed", output=result.output, title=result.title,
-                         metadata={**state["metadata"], **result.metadata})
+            state.update(
+                status="completed",
+                output=result.output,
+                title=result.title,
+                metadata={**state["metadata"], **result.metadata},
+            )
             push()
+            if name in ("edit", "multiedit", "write") and result.title and result.title not in session.modified:
+                session.modified.append(result.title)
+                if emit:
+                    self.publish("session.files", {"sessionID": sid, "files": list(session.modified)})
             if name == "todowrite" and emit:
                 self.publish("todo.updated", {"sessionID": sid, "todos": list(session.todos)})
             return result.output
@@ -633,8 +829,9 @@ class PhanosEngine:
             return f"Erreur interne de l'outil {name} : {type(exc).__name__}: {exc}"
 
     # ------------------------------------------------------------------ compaction
-    async def _compact(self, session: Session, messages: list[dict[str, Any]], provider_id: str,
-                       model_id: str, emit: bool) -> None:
+    async def _compact(
+        self, session: Session, messages: list[dict[str, Any]], provider_id: str, model_id: str, emit: bool
+    ) -> None:
         # 1. Élagage : on vide les anciennes sorties d'outils volumineuses.
         tool_idx = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
         for i in tool_idx[:-PRUNE_KEEP_RECENT]:
@@ -652,19 +849,26 @@ class PhanosEngine:
             head, tail = messages[:], []
         summary = ""
         async for kind, value in self.registry.stream_chat(
-                provider_id, model_id,
-                [{"role": "system", "content": "Vous résumez une session de développement."}, *head,
-                 {"role": "user", "content": COMPACTION_PROMPT}]):
+            provider_id,
+            model_id,
+            [
+                {"role": "system", "content": "Vous résumez une session de développement."},
+                *head,
+                {"role": "user", "content": COMPACTION_PROMPT},
+            ],
+        ):
             if kind == "text":
                 summary += value
         if not summary.strip():
             return
-        messages[:] = [{"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
-                       {"role": "assistant", "content": "Compris, je reprends à partir de ce point."}, *tail]
+        messages[:] = [
+            {"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
+            {"role": "assistant", "content": "Compris, je reprends à partir de ce point."},
+            *tail,
+        ]
         if emit:
             self.publish("session.compacted", {"sessionID": session.id})
 
 
 class _Rejected(Exception):
     pass
-

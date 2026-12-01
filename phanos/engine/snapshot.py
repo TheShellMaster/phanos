@@ -24,8 +24,13 @@ class Snapshots:
         self.enabled = shutil.which("git") is not None and self.work != Path.home()
 
     def _git(self, *args: str, check: bool = True) -> str:
-        r = subprocess.run(["git", f"--git-dir={self.gitdir}", f"--work-tree={self.work}", *args],
-                           cwd=self.work, capture_output=True, text=True, timeout=60)
+        r = subprocess.run(
+            ["git", f"--git-dir={self.gitdir}", f"--work-tree={self.work}", *args],
+            cwd=self.work,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         if check and r.returncode:
             raise RuntimeError(r.stderr.strip() or f"git {args[0]} a échoué")
         return r.stdout.strip()

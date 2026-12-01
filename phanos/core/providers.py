@@ -77,16 +77,18 @@ class ProviderCatalog:
                 if not isinstance(mdata, dict):
                     continue
                 cost = mdata.get("cost") or {}
-                entries.append(ModelEntry(
-                    provider_id=pid,
-                    provider_name=pname,
-                    model_id=str(mid),
-                    display_name=str(mdata.get("name") or mid),
-                    is_promo_free=float(cost.get("input", 1) or 0) == 0.0,
-                    supports_tool_call=bool(mdata.get("tool_call", True)),
-                    supports_reasoning=bool(mdata.get("reasoning", False)),
-                    context_limit=int((mdata.get("limit") or {}).get("context", 128000) or 128000),
-                ))
+                entries.append(
+                    ModelEntry(
+                        provider_id=pid,
+                        provider_name=pname,
+                        model_id=str(mid),
+                        display_name=str(mdata.get("name") or mid),
+                        is_promo_free=float(cost.get("input", 1) or 0) == 0.0,
+                        supports_tool_call=bool(mdata.get("tool_call", True)),
+                        supports_reasoning=bool(mdata.get("reasoning", False)),
+                        context_limit=int((mdata.get("limit") or {}).get("context", 128000) or 128000),
+                    )
+                )
             entries.sort(key=lambda e: (not e.is_promo_free, e.model_id))
             new_providers[pid] = ProviderInfo(provider_id=pid, name=pname, connected=True, models=entries)
         self.providers = new_providers
@@ -134,8 +136,12 @@ class ProviderCatalog:
                 return e
         if models:
             return models[0]
-        return ModelEntry(provider_id="aucun", provider_name="Aucun provider", model_id="connectez-un-provider",
-                          display_name="Aucun modèle : tapez /provider")
+        return ModelEntry(
+            provider_id="aucun",
+            provider_name="Aucun provider",
+            model_id="connectez-un-provider",
+            display_name="Aucun modèle : tapez /provider",
+        )
 
 
 PREFERRED_DEFAULTS = (

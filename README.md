@@ -1,13 +1,142 @@
-# 🔥 Phanos CLI (`phanos`)
+# 🔥 Phanos
 
-**Phanos CLI** est un agent de développement IA en terminal (TUI) combinant :
+Phanos est un agent de développement IA qui tourne dans le terminal. Il lit le code, le modifie,
+lance des commandes, gère une liste de tâches et vous rend la main, en s'appuyant sur les modèles
+de votre choix (Groq, OpenRouter, OpenAI, Ollama, ou toute API compatible OpenAI).
 
-1. **Avatar `PetitPhenix` en Braille Unicode Mobile** :
-   - Dessin au trait fin 1-pixel creux (`16×4` caractères = `32×16` points Braille) avec dégradé de feu Phanos (`#FFE89E` → `#FFC247` → `#F0A92A` → `#E06C75`).
-   - Animations organiques (`WINGS_UP`, `WINGS_DOWN`, `CREST_FLAME`, `BLINK_EYE`, `HEAD_LEFT`, `HEAD_RIGHT`, `TAIL_SWAY`) et locomotion horizontale fluide sur le terminal.
-2. **Modèles Promo Gratuits 0$ & Multi-Providers** :
-   - Accès natif aux outils `bash`, `read`, `write`, `edit`, `apply_patch`, `grep`, `glob`, `todowrite`, `task`, `webfetch`, LSP et MCP.
-   - Accès immédiat et gratuit aux **modèles Promo Phanos (`0$`)** (`phanos/big-pickle`, `phanos/glm-5.3-flash-free`, `phanos/deepseek-v4.1-flash-free`, `phanos/mimo-v2.6-flash-free`, `phanos/nemotron-3-ultra-free`, `phanos/flint-40b-free`, `phanos/beam-free`) ainsi qu'aux providers externes (`nvidia`, `groq`, `openrouter`, `anthropic`, `openai`, etc.) via `/model` et `/provider`.
-3. **Affichage d'Outils en Temps Réel & Spinner Étoilé** :
-   - Puces d'outils `⏺` (`\u23FA`) clignotantes pendant l'exécution (`⏺ Bash(...)`, `⏺ Read(...)`, `⏺ Update(...)`, `⏺ Search(...)`) et connecteurs d'arborescence `  ⎿  ` (`\u23BF`) avec diffs colorés et expansion `ctrl+o`.
-   - Spinner étoilé ping-pong `· ✢ ✳ ✶ ✻ ✽` avec verbes d'action dynamiques, chronomètre et compteur de tokens (`esc to interrupt · Xs · ↓ Y tokens`).
+Le moteur agentique est écrit en Python et n'a aucune dépendance à un serveur externe : une seule
+commande, `phanos`, et un phénix animé pour vous tenir compagnie.
+
+## Installation
+
+Prérequis : Linux ou macOS, Python 3.11 ou plus (installé automatiquement par `uv` si besoin), `git`
+recommandé.
+
+```sh
+git clone https://github.com/TheShellMaster/phanos.git
+cd phanos && ./install.sh
+```
+
+Le script installe [uv](https://docs.astral.sh/uv/) s'il est absent, puis Phanos comme outil isolé
+(`uv tool install`). Depuis un clone, l'installation est éditable : `phanos upgrade` fait un `git pull`.
+
+Vérifiez ensuite l'installation :
+
+```sh
+phanos doctor
+```
+
+### Clés API
+
+Phanos lit les clés dans l'environnement ou dans `~/.env` : `GROQ_API_KEY`, `OPENROUTER_API_KEY`,
+`OPENAI_API_KEY`, `OLLAMA_API_KEY`… Vous pouvez aussi les saisir dans l'application avec `/provider`
+(elles sont alors stockées dans `~/.config/phanos/`, en permissions 600). Ollama local est détecté
+automatiquement.
+
+## Utilisation
+
+```sh
+phanos                 # dans le dossier du projet
+phanos ~/mon/projet    # ou en indiquant le dossier
+phanos -c              # reprendre la dernière session
+```
+
+| Saisie | Effet |
+|---|---|
+| texte libre | demande à l'agent |
+| `@chemin` | joint un fichier ou un dossier (complétion avec →) |
+| `!commande` | exécute une commande shell et l'ajoute au contexte |
+| `/commande` | commande interne (complétion avec →), `/help` pour la liste |
+
+### Raccourcis
+
+| Touche | Action |
+|---|---|
+| `Tab` | bascule entre l'agent **build** (modifie) et **plan** (lecture seule) |
+| `Échap` | interrompt la génération |
+| `ctrl+z` | annule le dernier tour, fichiers compris |
+| `ctrl+b` | panneau latéral : contexte, tokens, coût, fichiers modifiés, tâches |
+| `ctrl+o` | détails des outils |
+| `ctrl+n` / `F3` | nouvelle session / liste des sessions |
+| `F2` | choix du modèle |
+| `F4` | rédiger le message dans `$EDITOR` |
+
+Un clic sur un message ouvre ses options : copier, modifier et renvoyer, revenir à ce point,
+bifurquer dans une nouvelle session, exporter.
+
+### Commandes
+
+`/model` `/models` `/free` `/agent` `/provider` `/connect` · `/new` `/sessions` `/resume` `/rename`
+`/fork` `/clear` · `/undo` `/redo` `/compact` · `/copy` `/export` · `/todo` `/details` `/status`
+`/init` `/editor` `/help` `/exit`
+
+### Annuler sans risque
+
+Avant chaque demande, Phanos prend un instantané du projet dans un dépôt git séparé
+(`~/.local/share/phanos/snapshots/`) qui ne touche jamais à votre propre dépôt. `/undo` retire le
+dernier tour **et** restaure les fichiers créés, modifiés ou supprimés ; `/redo` le rétablit.
+
+## Outils de l'agent
+
+`bash`, `read`, `write`, `edit`, `multiedit` (plusieurs remplacements atomiques), `glob`, `grep`,
+`list`, `todowrite`/`todoread`, `webfetch`, et `task` (sous-agent d'exploration). Les actions
+sensibles demandent une autorisation (une fois, toujours, ou refus) ; l'agent **plan** ne peut rien
+modifier.
+
+## En ligne de commande
+
+```sh
+phanos --sessions                     # lister les sessions du dossier
+phanos --export last -f md -o s.md    # exporter une session (md ou json)
+phanos --models                       # modèles disponibles
+phanos upgrade                        # mise à jour
+phanos uninstall [--purge]            # désinstallation (--purge : sessions et configuration)
+phanos doctor                         # diagnostic
+```
+
+Phanos vérifie au plus une fois par jour si une mise à jour existe et l'indique au démarrage
+(désactivable avec `PHANOS_NO_UPDATE_CHECK=1`).
+
+## API locale
+
+`phanos serve` expose le moteur en HTTP (JSON et flux SSE) pour piloter Phanos depuis un éditeur ou
+un script. Il écoute sur `127.0.0.1:4317` ; écouter ailleurs exige un jeton (`--token` ou
+`PHANOS_SERVER_TOKEN`, envoyé en `Authorization: Bearer …`).
+
+```sh
+phanos serve &
+curl -s -XPOST localhost:4317/sessions -d '{"title":"api"}'
+curl -s -XPOST localhost:4317/sessions/<id>/prompt -d '{"text":"explique ce dépôt"}'
+curl -N localhost:4317/events
+```
+
+Routes : `GET /health`, `GET /models`, `GET|POST /sessions`, `GET|DELETE /sessions/{id}`,
+`POST /sessions/{id}/prompt`, `POST /sessions/{id}/abort`, `GET /sessions/{id}/export?format=md|json`,
+`POST /permissions/{id}`, `GET /events`.
+
+## Configuration
+
+| Emplacement | Contenu |
+|---|---|
+| `~/.config/phanos/` | clés saisies, providers personnalisés, préférences |
+| `~/.local/share/phanos/` | sessions, instantanés, cache |
+| `AGENTS.md` du projet | consignes lues par l'agent à chaque demande (`/init` le génère) |
+
+Variables : `PHANOS_CONFIG_DIR`, `PHANOS_DATA_DIR`, `PHANOS_NO_UPDATE_CHECK`, `PHANOS_SERVER_TOKEN`.
+
+## Développement
+
+```sh
+uv venv && uv pip install -e ".[dev]"
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check phanos tests && .venv/bin/ruff format phanos tests
+```
+
+| Module | Rôle |
+|---|---|
+| `phanos/engine/` | moteur : boucle agentique, outils, permissions, providers, instantanés, prompt système |
+| `phanos/ui/` | interface Textual, modales, widgets (phénix, outils, panneau latéral) |
+| `phanos/server.py` | API HTTP locale |
+| `phanos/lifecycle.py` | mises à jour, désinstallation, diagnostic |
+
+Limites connues : pas encore de serveurs MCP ni de LSP.

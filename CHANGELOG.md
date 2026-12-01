@@ -1,0 +1,25 @@
+# Changelog
+
+## 0.2.0 — 2026-12-01
+
+### Ajouté
+- Sessions : reprise avec historique, liste (`F3`, `/sessions`), renommage, bifurcation, suppression,
+  export Markdown/JSON (`/export`, `phanos --export`).
+- Menu d'options sur chaque message : copier, modifier et renvoyer, revenir, bifurquer, exporter.
+- `/undo` et `/redo` restaurent aussi les fichiers grâce à des instantanés git séparés.
+- Saisie : `!commande`, `@fichier`, complétion des commandes et des chemins, `$EDITOR` (`F4`).
+- Panneau latéral (`ctrl+b`) : occupation du contexte, tokens, coût, fichiers modifiés, tâches.
+- Outil `multiedit` (remplacements multiples atomiques).
+- Prompt système réécrit : ton, autonomie, gestion des tâches, conventions, git, sécurité.
+- Relances automatiques des appels LLM (429/5xx, `Retry-After`, coupures réseau) et calcul du coût.
+- `phanos serve` : API HTTP locale (JSON + SSE) avec jeton.
+- `phanos upgrade`, `phanos uninstall [--purge]`, `phanos doctor`, vérification quotidienne des mises à jour.
+- `install.sh`, intégration continue, tests (moteur, outils, instantanés, serveur, CLI).
+
+### Corrigé
+- L'usage en tokens n'est plus compté deux fois quand le provider le renvoie plusieurs fois.
+- `/redo` signale correctement les fichiers rétablis.
+- Les sessions vides ne s'accumulent plus.
+
+## 0.1.0
+- Première version : moteur agentique maison, TUI Textual, phénix Braille animé, multi-providers.

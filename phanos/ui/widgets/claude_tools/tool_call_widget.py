@@ -1,8 +1,8 @@
 """Claude Code style real-time Tool Call widget (`⏺ Tool(args)` + `  ⎿  result`).
 
 Extracted from Claude Code's `renderToolUseMessage` & `renderToolResultMessage` grammar:
-- Bullet `\u23FA` (`⏺`): pulses gold/dim while running, solid green on success, solid red on error.
-- Connector `"  \u23BF  "` (`  ⎿  `): indented sub-tree for outputs, diffs, line counts, and errors.
+- Bullet `\u23fa` (`⏺`): pulses gold/dim while running, solid green on success, solid red on error.
+- Connector `"  \u23bf  "` (`  ⎿  `): indented sub-tree for outputs, diffs, line counts, and errors.
 - Supports click / `ctrl+o` expansion for truncated outputs and diffs.
 """
 
@@ -18,7 +18,7 @@ from textual.timer import Timer
 from textual.widgets import Static
 
 BULLET_CHAR = "\u23fa"  # ⏺
-TREE_CONNECTOR = "  \u23bf  "  #   ⎿  
+TREE_CONNECTOR = "  \u23bf  "  #   ⎿
 TREE_INDENT = "     "
 
 MAX_COLLAPSED_LINES = 5
@@ -325,11 +325,7 @@ class ClaudeToolWidget(Static):
             text.append(f"-{removed}", style="bold #E06C75")
             text.append(" lines)", style="#9E9484")
 
-        body = [
-            ln
-            for ln in diff_lines
-            if not ln.startswith("--- ") and not ln.startswith("+++ ")
-        ]
+        body = [ln for ln in diff_lines if not ln.startswith("--- ") and not ln.startswith("+++ ")]
         if not body and new_str:
             body = [f"+ {ln}" for ln in new_str.splitlines()[:12]]
 

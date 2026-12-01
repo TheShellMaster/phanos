@@ -13,12 +13,12 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, OptionList
 from textual.widgets.option_list import Option
 
-from phanos.engine import PhanosEngine
 from phanos.core.providers import (
     ModelEntry,
     ProviderCatalog,
     discover_openai_compatible_models,
 )
+from phanos.engine import PhanosEngine
 
 
 class ModelSelectModal(ModalScreen[ModelEntry | None]):
@@ -137,12 +137,16 @@ class ProviderManagerModal(ModalScreen[dict[str, Any] | None]):
                 f"Providers connectés : {connected_ids}",
                 id="modal-subtitle",
             )
-            yield Label("1. Identifiant du Provider (ex: anthropic, openai, groq, openrouter, nvidia, mistral, custom) :")
+            yield Label(
+                "1. Identifiant du Provider (ex: anthropic, openai, groq, openrouter, nvidia, mistral, custom) :"
+            )
             yield Input(placeholder="ex: groq, openrouter, anthropic, mistral, custom-local…", id="prov-id-input")
             yield Label("2. Clé API (optionnelle pour serveurs locaux) :")
             yield Input(placeholder="sk-...", password=True, id="prov-key-input")
             yield Label("3. Base URL OpenAI-compatible (optionnel — laisser vide pour un provider standard) :")
-            yield Input(placeholder="ex: https://api.groq.com/openai/v1 ou http://localhost:11434/v1", id="prov-url-input")
+            yield Input(
+                placeholder="ex: https://api.groq.com/openai/v1 ou http://localhost:11434/v1", id="prov-url-input"
+            )
             yield Label("", id="prov-discovery-status")
             with Horizontal(id="modal-buttons"):
                 yield Button("🔍 Découvrir /models", id="btn-discover", variant="default")
@@ -301,6 +305,7 @@ class SessionListModal(ModalScreen[tuple[str, str] | None]):
 
     def _fill(self, query: str) -> None:
         import time as _t
+
         ol = self.query_one("#session-list", OptionList)
         ol.clear_options()
         q = query.lower()

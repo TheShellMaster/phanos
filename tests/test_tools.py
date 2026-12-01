@@ -1,0 +1,93 @@
+import asyncio
+
+import pytest
+
+from phanos.engine import tools as T
+
+
+def ctx(proj):
+    async def ask(*_a, **_k):
+        return None
+
+    return T.ToolContext(
+        project_dir=str(proj),
+        session_id="s",
+        call_id="c",
+        agent="build",
+        abort=asyncio.Event(),
+        ask=ask,
+        update=lambda _m: None,
+        read_files=set(),
+        todos=[],
+    )
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_apply_edit_exact_and_ambiguous():
+    out, n, strat = T._apply_edit("a = 1\nb = 2\n", "b = 2", "b = 3", False)
+    assert out == "a = 1\nb = 3\n" and n == 1 and strat == "exacte"
+    with pytest.raises(T.ToolError):
+        T._apply_edit("x\nx\n", "x", "y", False)
+    out, n, _ = T._apply_edit("x\nx\n", "x", "y", True)
+    assert out == "y\ny\n" and n == 2
+
+
+def test_apply_edit_tolerates_indentation():
+    src = "def f():\n    return 1\n"
+    out, n, strat = T._apply_edit(src, "return 1", "return 2", False)
+    assert "    return 2" in out and n == 1
+
+
+def test_apply_edit_same_strings_rejected():
+    with pytest.raises(T.ToolError):
+        T._apply_edit("a", "a", "a", False)
+
+
+def test_write_read_edit_multiedit(isolated_dirs):
+    c = ctx(isolated_dirs)
+    run(T._write({"filePath": "m.py", "content": "a = 1\nb = 2\n"}, c))
+    assert "a = 1" in run(T._read({"filePath": "m.py"}, c)).output
+    run(T._edit({"filePath": "m.py", "oldString": "a = 1", "newString": "a = 10"}, c))
+    run(
+        T._multiedit(
+            {
+                "filePath": "m.py",
+                "edits": [
+                    {"oldString": "a = 10", "newString": "a = 11"},
+                    {"oldString": "b = 2", "newString": "b = 22"},
+                ],
+            },
+            c,
+        )
+    )
+    assert (isolated_dirs / "m.py").read_text() == "a = 11\nb = 22\n"
+
+
+def test_multiedit_is_atomic(isolated_dirs):
+    c = ctx(isolated_dirs)
+    run(T._write({"filePath": "m.py", "content": "a = 1\n"}, c))
+    run(T._read({"filePath": "m.py"}, c))
+    with pytest.raises(T.ToolError):
+        run(
+            T._multiedit(
+                {
+                    "filePath": "m.py",
+                    "edits": [{"oldString": "a = 1", "newString": "a = 2"}, {"oldString": "absent", "newString": "z"}],
+                },
+                c,
+            )
+        )
+    assert (isolated_dirs / "m.py").read_text() == "a = 1\n"
+
+
+def test_glob_grep_list_bash(isolated_dirs):
+    (isolated_dirs / "src").mkdir()
+    (isolated_dirs / "src" / "x.py").write_text("needle = 1\n")
+    c = ctx(isolated_dirs)
+    assert "x.py" in run(T._glob({"pattern": "**/*.py"}, c)).output
+    assert "needle" in run(T._grep({"pattern": "needle"}, c)).output
+    assert "src" in run(T._list({}, c)).output
+    assert "bonjour" in run(T._bash({"command": "echo bonjour", "description": "t"}, c)).output

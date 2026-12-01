@@ -25,8 +25,22 @@ import httpx
 MAX_OUTPUT_CHARS = 30_000
 READ_DEFAULT_LIMIT = 2000
 MAX_LINE_CHARS = 2000
-IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next",
-                ".mypy_cache", ".pytest_cache", ".ruff_cache", "target", ".idea", ".cache"}
+IGNORED_DIRS = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    ".next",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "target",
+    ".idea",
+    ".cache",
+}
 
 
 class ToolError(Exception):
@@ -72,8 +86,10 @@ class Tool:
     run: Callable[[dict[str, Any], ToolContext], Awaitable[ToolResult]]
 
     def schema(self) -> dict[str, Any]:
-        return {"type": "function", "function": {
-            "name": self.name, "description": self.description, "parameters": self.parameters}}
+        return {
+            "type": "function",
+            "function": {"name": self.name, "description": self.description, "parameters": self.parameters},
+        }
 
 
 def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -84,14 +100,20 @@ def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
     head = text[: limit // 2]
-    tail = text[-limit // 2:]
+    tail = text[-limit // 2 :]
     return f"{head}\n\n… [{len(text) - limit} caractères tronqués] …\n\n{tail}"
 
 
 def _unified_diff(path: str, before: str, after: str) -> str:
-    return "".join(difflib.unified_diff(
-        before.splitlines(keepends=True), after.splitlines(keepends=True),
-        fromfile=f"a/{path}", tofile=f"b/{path}", n=3))
+    return "".join(
+        difflib.unified_diff(
+            before.splitlines(keepends=True),
+            after.splitlines(keepends=True),
+            fromfile=f"a/{path}",
+            tofile=f"b/{path}",
+            n=3,
+        )
+    )
 
 
 def _rel(ctx: ToolContext, p: Path) -> str:
@@ -110,8 +132,12 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     await ctx.ask("bash", [command], {"command": command, "description": args.get("description", "")})
 
     proc = await asyncio.create_subprocess_shell(
-        command, cwd=ctx.project_dir, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        stdin=asyncio.subprocess.DEVNULL, start_new_session=True,
+        command,
+        cwd=ctx.project_dir,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        stdin=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
         env={**os.environ, "PHANOS": "1", "GIT_PAGER": "cat", "PAGER": "cat"},
     )
     chunks: list[str] = []
@@ -127,8 +153,9 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
     pump_task = asyncio.create_task(pump())
     abort_task = asyncio.create_task(ctx.abort.wait())
-    done, _ = await asyncio.wait({pump_task, abort_task}, timeout=timeout_ms / 1000,
-                                 return_when=asyncio.FIRST_COMPLETED)
+    done, _ = await asyncio.wait(
+        {pump_task, abort_task}, timeout=timeout_ms / 1000, return_when=asyncio.FIRST_COMPLETED
+    )
     note = ""
     if pump_task not in done:
         note = "\n[commande interrompue]" if abort_task in done else f"\n[délai dépassé après {timeout_ms} ms]"
@@ -142,8 +169,11 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     out = _truncate("".join(chunks)).rstrip() + note
     if code not in (0, None) and not note:
         out += f"\n[code de sortie {code}]"
-    return ToolResult(out or "(aucune sortie)", title=str(args.get("description") or command)[:80],
-                      metadata={"output": _truncate(out, 8000), "exit": code})
+    return ToolResult(
+        out or "(aucune sortie)",
+        title=str(args.get("description") or command)[:80],
+        metadata={"output": _truncate(out, 8000), "exit": code},
+    )
 
 
 # ---------------------------------------------------------------------------- read
@@ -162,7 +192,7 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     lines = raw.decode("utf-8", "replace").splitlines()
     offset = max(int(args.get("offset") or 1), 1)
     limit = int(args.get("limit") or READ_DEFAULT_LIMIT)
-    window = lines[offset - 1: offset - 1 + limit]
+    window = lines[offset - 1 : offset - 1 + limit]
     body = "\n".join(
         f"{i:>6}\t{ln if len(ln) <= MAX_LINE_CHARS else ln[:MAX_LINE_CHARS] + '…'}"
         for i, ln in enumerate(window, start=offset)
@@ -171,8 +201,9 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if end < len(lines):
         body += f"\n\n[Fichier tronqué : {len(lines)} lignes au total. Poursuivre avec offset={end + 1}]"
     ctx.read_files.add(str(path))
-    return ToolResult(body or "(fichier vide)", title=_rel(ctx, path),
-                      metadata={"lines": len(window), "total": len(lines)})
+    return ToolResult(
+        body or "(fichier vide)", title=_rel(ctx, path), metadata={"lines": len(window), "total": len(lines)}
+    )
 
 
 # ---------------------------------------------------------------------------- write
@@ -189,8 +220,11 @@ async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path.write_text(content, encoding="utf-8")
     ctx.read_files.add(str(path))
     verb = "Fichier remplacé" if existed else "Fichier créé"
-    return ToolResult(f"{verb} : {path} ({len(content.splitlines())} lignes)", title=_rel(ctx, path),
-                      metadata={"diff": diff, "created": not existed})
+    return ToolResult(
+        f"{verb} : {path} ({len(content.splitlines())} lignes)",
+        title=_rel(ctx, path),
+        metadata={"diff": diff, "created": not existed},
+    )
 
 
 # ---------------------------------------------------------------------------- edit
@@ -227,17 +261,19 @@ def _find_by_lines(content: str, old: str, norm: Callable[[str], str]) -> list[t
 
 def _reindent(new: str, old: str, matched: str) -> str:
     """Applique à `new` le décalage d'indentation constaté entre `old` et le texte trouvé."""
+
     def indent(s: str) -> str:
         for ln in s.splitlines():
             if ln.strip():
                 return ln[: len(ln) - len(ln.lstrip())]
         return ""
+
     src, dst = indent(old), indent(matched)
     if src == dst:
         return new
     out = []
     for ln in new.splitlines():
-        out.append(dst + ln[len(src):] if ln.startswith(src) else ln)
+        out.append(dst + ln[len(src) :] if ln.startswith(src) else ln)
     return "\n".join(out)
 
 
@@ -246,6 +282,66 @@ REPLACERS: list[tuple[str, Callable[[str], str]]] = [
     ("indentation", lambda s: s.strip()),
     ("espaces", lambda s: re.sub(r"\s+", " ", s).strip()),
 ]
+
+
+def _apply_edit(content: str, old: str, new: str, replace_all: bool) -> tuple[str, int, str]:
+    """Applique un remplacement (exact, puis tolérant). Renvoie (contenu, nb de remplacements, stratégie)."""
+    if old == new:
+        raise ToolError("`oldString` et `newString` sont identiques : aucune modification.")
+    spans = _find_exact(content, old)
+    strategy = "exacte"
+    replacement = new
+    if not spans:
+        for label, norm in REPLACERS:
+            spans = _find_by_lines(content, old, norm)
+            if spans:
+                strategy = label
+                replacement = _reindent(new, old, content[spans[0][0] : spans[0][1]])
+                break
+    if not spans:
+        if new and new in content:
+            raise ToolError(
+                "`oldString` introuvable, mais `newString` est déjà présent : la modification semble déjà appliquée."
+            )
+        raise ToolError("`oldString` introuvable dans le fichier. Relisez le fichier et copiez le texte exact.")
+    if len(spans) > 1 and not replace_all:
+        raise ToolError(
+            f"`oldString` apparaît {len(spans)} fois. Ajoutez du contexte pour le rendre unique "
+            "ou passez `replaceAll: true`."
+        )
+    updated = content
+    for start, end in reversed(spans if replace_all else spans[:1]):
+        updated = updated[:start] + replacement + updated[end:]
+    return updated, (len(spans) if replace_all else 1), strategy
+
+
+async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    path = ctx.resolve(str(args.get("filePath") or ""))
+    edits = args.get("edits") or []
+    if not isinstance(edits, list) or not edits:
+        raise ToolError("`edits` doit être une liste non vide de {oldString, newString, replaceAll?}.")
+    if not path.is_file():
+        raise ToolError(f"Fichier introuvable : {path}")
+    if str(path) not in ctx.read_files:
+        raise ToolError(f"Lisez d'abord {path} avec `read` avant de le modifier.")
+    content = path.read_text(encoding="utf-8", errors="replace")
+    updated, total = content, 0
+    for i, e in enumerate(edits, 1):
+        try:
+            updated, n, _ = _apply_edit(
+                updated, str(e.get("oldString") or ""), str(e.get("newString") or ""), bool(e.get("replaceAll"))
+            )
+        except ToolError as exc:
+            raise ToolError(f"Modification {i}/{len(edits)} : {exc} Aucune modification n'a été écrite.") from exc
+        total += n
+    diff = _unified_diff(_rel(ctx, path), content, updated)
+    await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
+    path.write_text(updated, encoding="utf-8")
+    return ToolResult(
+        f"{path} modifié : {len(edits)} modification(s), {total} remplacement(s).",
+        title=_rel(ctx, path),
+        metadata={"diff": diff, "replacements": total},
+    )
 
 
 async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -267,35 +363,16 @@ async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if str(path) not in ctx.read_files:
         raise ToolError(f"Lisez d'abord {path} avec `read` avant de le modifier.")
     content = path.read_text(encoding="utf-8", errors="replace")
-
-    spans = _find_exact(content, old)
-    strategy = "exacte"
-    replacement = new
-    if not spans:
-        for label, norm in REPLACERS:
-            spans = _find_by_lines(content, old, norm)
-            if spans:
-                strategy = label
-                replacement = _reindent(new, old, content[spans[0][0]:spans[0][1]])
-                break
-    if not spans:
-        if new and new in content:
-            raise ToolError("`oldString` introuvable, mais `newString` est déjà présent : la modification semble déjà appliquée.")
-        raise ToolError("`oldString` introuvable dans le fichier. Relisez le fichier et copiez le texte exact.")
-    if len(spans) > 1 and not replace_all:
-        raise ToolError(f"`oldString` apparaît {len(spans)} fois. Ajoutez du contexte pour le rendre unique "
-                        "ou passez `replaceAll: true`.")
-
-    updated = content
-    for start, end in reversed(spans if replace_all else spans[:1]):
-        updated = updated[:start] + replacement + updated[end:]
+    updated, n, strategy = _apply_edit(content, old, new, replace_all)
     diff = _unified_diff(_rel(ctx, path), content, updated)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
     path.write_text(updated, encoding="utf-8")
-    n = len(spans) if replace_all else 1
     note = "" if strategy == "exacte" else f" (correspondance tolérante : {strategy})"
-    return ToolResult(f"{path} modifié : {n} remplacement(s){note}.", title=_rel(ctx, path),
-                      metadata={"diff": diff, "replacements": n, "strategy": strategy})
+    return ToolResult(
+        f"{path} modifié : {n} remplacement(s){note}.",
+        title=_rel(ctx, path),
+        metadata={"diff": diff, "replacements": n, "strategy": strategy},
+    )
 
 
 # ---------------------------------------------------------------------------- recherche
@@ -314,8 +391,9 @@ async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
     def run() -> list[Path]:
         pat = pattern if "/" in pattern or pattern.startswith("**") else f"**/{pattern}"
-        hits = [p for p in _walk(root) if fnmatch.fnmatch(str(p.relative_to(root)), pat)
-                or fnmatch.fnmatch(p.name, pattern)]
+        hits = [
+            p for p in _walk(root) if fnmatch.fnmatch(str(p.relative_to(root)), pat) or fnmatch.fnmatch(p.name, pattern)
+        ]
         hits.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
         return hits
 
@@ -339,8 +417,9 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         if include:
             cmd += ["--glob", include]
         cmd += ["-e", pattern, str(root)]
-        proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.PIPE)
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
         stdout, stderr = await proc.communicate()
         if proc.returncode == 2:
             raise ToolError(stderr.decode("utf-8", "replace").strip() or "Erreur ripgrep")
@@ -365,6 +444,7 @@ async def _grep(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
                 if len(res) > 400:
                     break
             return res
+
         lines = await asyncio.to_thread(run)
     total = len(lines)
     out = "\n".join(lines[:200]) or "Aucune correspondance."
@@ -412,8 +492,14 @@ async def _todowrite(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     for i, t in enumerate(todos):
         if not isinstance(t, dict) or not t.get("content"):
             continue
-        clean.append({"id": str(t.get("id") or i + 1), "content": str(t["content"]),
-                      "status": str(t.get("status") or "pending"), "priority": str(t.get("priority") or "medium")})
+        clean.append(
+            {
+                "id": str(t.get("id") or i + 1),
+                "content": str(t["content"]),
+                "status": str(t.get("status") or "pending"),
+                "priority": str(t.get("priority") or "medium"),
+            }
+        )
     ctx.todos[:] = clean
     remaining = sum(1 for t in clean if t["status"] not in ("completed", "cancelled"))
     marks = {"completed": "☒", "in_progress": "◐", "cancelled": "⊘"}
@@ -464,66 +550,154 @@ async def _task(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
 
 # ---------------------------------------------------------------------------- registre
-TOOLS: dict[str, Tool] = {t.name: t for t in [
-    Tool("bash",
-         "Exécute une commande shell dans le dossier du projet et renvoie sa sortie (stdout+stderr). "
-         "Préférez les outils dédiés (read, grep, glob, edit) aux équivalents shell. "
-         "Utilisez des chemins absolus plutôt que `cd`. Délai par défaut 120 s, maximum 600 s.",
-         _obj({"command": {"type": "string", "description": "Commande à exécuter"},
-               "description": {"type": "string", "description": "Ce que fait la commande, en 5 à 10 mots"},
-               "timeout": {"type": "integer", "description": "Délai en millisecondes (max 600000)"}},
-              ["command", "description"]), _bash),
-    Tool("read",
-         "Lit un fichier texte et renvoie ses lignes numérotées. Par défaut jusqu'à 2000 lignes ; "
-         "utilisez `offset` (1 = première ligne) et `limit` pour les gros fichiers. "
-         "Un fichier doit être lu avant d'être modifié.",
-         _obj({"filePath": {"type": "string", "description": "Chemin du fichier (absolu de préférence)"},
-               "offset": {"type": "integer", "description": "Ligne de départ (1-indexée)"},
-               "limit": {"type": "integer", "description": "Nombre de lignes à lire"}},
-              ["filePath"]), _read),
-    Tool("write",
-         "Crée un fichier ou remplace entièrement son contenu. Pour une modification ciblée, "
-         "préférez `edit`. Un fichier existant doit d'abord être lu avec `read`.",
-         _obj({"filePath": {"type": "string"}, "content": {"type": "string"}}, ["filePath", "content"]), _write),
-    Tool("edit",
-         "Remplace le texte exact `oldString` par `newString` dans un fichier déjà lu. "
-         "`oldString` doit être unique sauf si `replaceAll` vaut true ; ajoutez du contexte sinon. "
-         "Copiez le texte tel qu'il apparaît, sans les numéros de ligne de `read`.",
-         _obj({"filePath": {"type": "string"},
-               "oldString": {"type": "string", "description": "Texte exact à remplacer"},
-               "newString": {"type": "string", "description": "Texte de remplacement (différent de oldString)"},
-               "replaceAll": {"type": "boolean", "description": "Remplacer toutes les occurrences"}},
-              ["filePath", "oldString", "newString"]), _edit),
-    Tool("grep",
-         "Recherche une expression régulière dans le contenu des fichiers (ripgrep). "
-         "Renvoie `chemin:ligne:texte`. Filtrez avec `include` (ex. \"*.py\").",
-         _obj({"pattern": {"type": "string"}, "path": {"type": "string"}, "include": {"type": "string"}},
-              ["pattern"]), _grep),
-    Tool("glob",
-         "Trouve des fichiers par motif glob (ex. \"**/*.ts\"), triés du plus récent au plus ancien.",
-         _obj({"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]), _glob),
-    Tool("list",
-         "Affiche l'arborescence d'un dossier (3 niveaux, dossiers de build ignorés).",
-         _obj({"path": {"type": "string"}, "ignore": {"type": "array", "items": {"type": "string"}}}, []), _list),
-    Tool("todowrite",
-         "Crée ou met à jour la liste de tâches de la session. À utiliser pour tout travail en plusieurs "
-         "étapes : une seule tâche `in_progress` à la fois, marquée `completed` dès qu'elle est finie.",
-         _obj({"todos": {"type": "array", "items": _obj({
-             "content": {"type": "string"},
-             "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "cancelled"]},
-             "priority": {"type": "string", "enum": ["high", "medium", "low"]},
-             "id": {"type": "string"}}, ["content", "status"])}}, ["todos"]), _todowrite),
-    Tool("todoread", "Relit la liste de tâches courante.", _obj({}, []), _todoread),
-    Tool("webfetch",
-         "Télécharge une URL et renvoie son contenu (texte extrait par défaut).",
-         _obj({"url": {"type": "string"}, "format": {"type": "string", "enum": ["text", "html"]}}, ["url"]),
-         _webfetch),
-    Tool("task",
-         "Lance un sous-agent avec son propre contexte pour une tâche autonome (exploration large, "
-         "recherche dans beaucoup de fichiers). Il renvoie uniquement sa conclusion, ce qui économise "
-         "le contexte. Donnez-lui une consigne complète : il ne voit pas la conversation.",
-         _obj({"description": {"type": "string", "description": "Résumé en 3 à 5 mots"},
-               "prompt": {"type": "string", "description": "Consigne complète pour le sous-agent"},
-               "subagent_type": {"type": "string", "enum": ["general", "explore"]}},
-              ["description", "prompt"]), _task),
-]}
+TOOLS: dict[str, Tool] = {
+    t.name: t
+    for t in [
+        Tool(
+            "bash",
+            "Exécute une commande shell dans le dossier du projet et renvoie sa sortie (stdout+stderr). "
+            "Préférez les outils dédiés (read, grep, glob, edit) aux équivalents shell. "
+            "Utilisez des chemins absolus plutôt que `cd`. Délai par défaut 120 s, maximum 600 s.",
+            _obj(
+                {
+                    "command": {"type": "string", "description": "Commande à exécuter"},
+                    "description": {"type": "string", "description": "Ce que fait la commande, en 5 à 10 mots"},
+                    "timeout": {"type": "integer", "description": "Délai en millisecondes (max 600000)"},
+                },
+                ["command", "description"],
+            ),
+            _bash,
+        ),
+        Tool(
+            "read",
+            "Lit un fichier texte et renvoie ses lignes numérotées. Par défaut jusqu'à 2000 lignes ; "
+            "utilisez `offset` (1 = première ligne) et `limit` pour les gros fichiers. "
+            "Un fichier doit être lu avant d'être modifié.",
+            _obj(
+                {
+                    "filePath": {"type": "string", "description": "Chemin du fichier (absolu de préférence)"},
+                    "offset": {"type": "integer", "description": "Ligne de départ (1-indexée)"},
+                    "limit": {"type": "integer", "description": "Nombre de lignes à lire"},
+                },
+                ["filePath"],
+            ),
+            _read,
+        ),
+        Tool(
+            "write",
+            "Crée un fichier ou remplace entièrement son contenu. Pour une modification ciblée, "
+            "préférez `edit`. Un fichier existant doit d'abord être lu avec `read`.",
+            _obj({"filePath": {"type": "string"}, "content": {"type": "string"}}, ["filePath", "content"]),
+            _write,
+        ),
+        Tool(
+            "edit",
+            "Remplace le texte exact `oldString` par `newString` dans un fichier déjà lu. "
+            "`oldString` doit être unique sauf si `replaceAll` vaut true ; ajoutez du contexte sinon. "
+            "Copiez le texte tel qu'il apparaît, sans les numéros de ligne de `read`.",
+            _obj(
+                {
+                    "filePath": {"type": "string"},
+                    "oldString": {"type": "string", "description": "Texte exact à remplacer"},
+                    "newString": {"type": "string", "description": "Texte de remplacement (différent de oldString)"},
+                    "replaceAll": {"type": "boolean", "description": "Remplacer toutes les occurrences"},
+                },
+                ["filePath", "oldString", "newString"],
+            ),
+            _edit,
+        ),
+        Tool(
+            "multiedit",
+            "Applique plusieurs remplacements à un même fichier en une seule opération atomique : les "
+            "modifications s'enchaînent dans l'ordre (chacune voit le résultat de la précédente) et rien "
+            "n'est écrit si l'une échoue. Mêmes règles que `edit` pour chaque élément.",
+            _obj(
+                {
+                    "filePath": {"type": "string"},
+                    "edits": {
+                        "type": "array",
+                        "items": _obj(
+                            {
+                                "oldString": {"type": "string"},
+                                "newString": {"type": "string"},
+                                "replaceAll": {"type": "boolean"},
+                            },
+                            ["oldString", "newString"],
+                        ),
+                    },
+                },
+                ["filePath", "edits"],
+            ),
+            _multiedit,
+        ),
+        Tool(
+            "grep",
+            "Recherche une expression régulière dans le contenu des fichiers (ripgrep). "
+            'Renvoie `chemin:ligne:texte`. Filtrez avec `include` (ex. "*.py").',
+            _obj(
+                {"pattern": {"type": "string"}, "path": {"type": "string"}, "include": {"type": "string"}}, ["pattern"]
+            ),
+            _grep,
+        ),
+        Tool(
+            "glob",
+            'Trouve des fichiers par motif glob (ex. "**/*.ts"), triés du plus récent au plus ancien.',
+            _obj({"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]),
+            _glob,
+        ),
+        Tool(
+            "list",
+            "Affiche l'arborescence d'un dossier (3 niveaux, dossiers de build ignorés).",
+            _obj({"path": {"type": "string"}, "ignore": {"type": "array", "items": {"type": "string"}}}, []),
+            _list,
+        ),
+        Tool(
+            "todowrite",
+            "Crée ou met à jour la liste de tâches de la session. À utiliser pour tout travail en plusieurs "
+            "étapes : une seule tâche `in_progress` à la fois, marquée `completed` dès qu'elle est finie.",
+            _obj(
+                {
+                    "todos": {
+                        "type": "array",
+                        "items": _obj(
+                            {
+                                "content": {"type": "string"},
+                                "status": {
+                                    "type": "string",
+                                    "enum": ["pending", "in_progress", "completed", "cancelled"],
+                                },
+                                "priority": {"type": "string", "enum": ["high", "medium", "low"]},
+                                "id": {"type": "string"},
+                            },
+                            ["content", "status"],
+                        ),
+                    }
+                },
+                ["todos"],
+            ),
+            _todowrite,
+        ),
+        Tool("todoread", "Relit la liste de tâches courante.", _obj({}, []), _todoread),
+        Tool(
+            "webfetch",
+            "Télécharge une URL et renvoie son contenu (texte extrait par défaut).",
+            _obj({"url": {"type": "string"}, "format": {"type": "string", "enum": ["text", "html"]}}, ["url"]),
+            _webfetch,
+        ),
+        Tool(
+            "task",
+            "Lance un sous-agent avec son propre contexte pour une tâche autonome (exploration large, "
+            "recherche dans beaucoup de fichiers). Il renvoie uniquement sa conclusion, ce qui économise "
+            "le contexte. Donnez-lui une consigne complète : il ne voit pas la conversation.",
+            _obj(
+                {
+                    "description": {"type": "string", "description": "Résumé en 3 à 5 mots"},
+                    "prompt": {"type": "string", "description": "Consigne complète pour le sous-agent"},
+                    "subagent_type": {"type": "string", "enum": ["general", "explore"]},
+                },
+                ["description", "prompt"],
+            ),
+            _task,
+        ),
+    ]
+}
