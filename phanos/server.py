@@ -76,7 +76,7 @@ class PhanosServer:
             url = urlsplit(target)
             body = json.loads(raw) if raw else {}
             if url.path == "/events" and method == "GET":
-                await self._sse(writer)
+                await self._sse(reader, writer)
                 return
             status, payload = await self.route(method, url.path, parse_qs(url.query), body)
             await self._send(writer, status, payload)
@@ -123,12 +123,31 @@ class PhanosServer:
         )
         await writer.drain()
 
-    async def _sse(self, writer: asyncio.StreamWriter) -> None:
+    async def _sse(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         writer.write(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
             b"Connection: keep-alive\r\n\r\n: connecte\n\n"
         )
         await writer.drain()
+        # Client parti sans qu'aucun évènement ne soit envoyé : on le détecte (EOF) pour
+        # libérer son abonnement, sinon sa file d'évènements grossirait indéfiniment.
+        me = asyncio.current_task()
+
+        async def watch() -> None:
+            await reader.read()
+            if me:
+                me.cancel()
+
+        watcher = asyncio.create_task(watch())
+        try:
+            await self._sse_loop(writer)
+        except asyncio.CancelledError:
+            if not watcher.done():
+                raise
+        finally:
+            watcher.cancel()
+
+    async def _sse_loop(self, writer: asyncio.StreamWriter) -> None:
         async for event in self.engine.stream_events():
             payload = event.get("payload") or {}
             writer.write(

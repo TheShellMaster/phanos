@@ -92,3 +92,24 @@ def test_negative_content_length_rejected(isolated_dirs):
         server.close()
 
     asyncio.run(main())
+
+
+def test_sse_client_disconnect_frees_subscriber(isolated_dirs):
+    async def main():
+        srv = PhanosServer(str(isolated_dirs))
+        server = await asyncio.start_server(srv.handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        w.write(b"GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        await w.drain()
+        await r.readuntil(b"connecte\n\n")
+        assert len(srv.engine._subscribers) == 1
+        w.close()
+        for _ in range(50):
+            if not srv.engine._subscribers:
+                break
+            await asyncio.sleep(0.05)
+        assert srv.engine._subscribers == []
+        server.close()
+
+    asyncio.run(main())
