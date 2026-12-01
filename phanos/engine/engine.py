@@ -399,16 +399,21 @@ class PhanosEngine:
             f"- Agent : {s.agent}",
             "",
         ]
+        speaker = None
         for m in s.messages:
             role, content = m.get("role"), str(m.get("content") or "")
             if role == "user":
+                speaker = "user"
                 if content.startswith(SUMMARY_PREFIX):
                     out += ["## Résumé (compaction)", "", content[len(SUMMARY_PREFIX) :].strip(), ""]
                 else:
                     out += ["## Vous", "", content, ""]
             elif role == "assistant":
+                if speaker != "assistant" and (content.strip() or m.get("tool_calls")):
+                    out += ["## Phanos", ""]
+                    speaker = "assistant"
                 if content.strip():
-                    out += ["## Phanos", "", content, ""]
+                    out += [content, ""]
                 for c in m.get("tool_calls") or []:
                     fn = c.get("function") or {}
                     out += [

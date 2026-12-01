@@ -54,6 +54,7 @@ def test_tool_loop_usage_files_undo_export(isolated_dirs):
         assert info["modified"] == ["hello.txt"]
         md = eng.export_session(s["id"], "md")
         assert "Fichier créé." in md and "crée hello.txt" in md
+        assert md.count("## Phanos") == 1 and md.index("## Phanos") < md.index("**Outil**")
         removed, _redo = eng.truncate_at_turn(s["id"], 0, restore_files=True)
         assert removed and not (isolated_dirs / "hello.txt").exists()
 
