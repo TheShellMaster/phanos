@@ -23,15 +23,37 @@ from phanos.ui.widgets.claude_tools.tool_call_widget import (
 from phanos.ui.widgets.phoenix.petit_phenix import STARTING_DOTS, render_frame
 
 
+class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
+    def add_usage(self, usage, actions, groups, prefix=None):  # noqa: ANN001
+        return super().add_usage(usage, actions, groups, prefix="utilisation : ")
+
+
+class _Parser(argparse.ArgumentParser):
+    _FR = (
+        ("unrecognized arguments", "arguments inconnus"),
+        ("expected one argument", "une valeur est attendue"),
+        ("invalid choice", "choix invalide"),
+        ("choose from", "choisir parmi"),
+        ("argument ", "option "),
+    )
+
+    def error(self, message: str):  # type: ignore[override]
+        for en, fr in self._FR:
+            message = message.replace(en, fr)
+        self.print_usage(sys.stderr)
+        self.exit(2, f"phanos : erreur : {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
+        add_help=False,
         prog="phanos",
         description=(
             "🔥 Phanos CLI — Agent IA en terminal avec avatar Phénix Braille mobile, "
             "moteur agentique intégré, modèles gratuits et affichage d'outils en temps réel."
         ),
         epilog=SUBCOMMANDS_HELP,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=_HelpFormatter,
     )
     parser.add_argument(
         "project_dir",
@@ -87,7 +109,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--version",
         action="version",
         version=f"phanos {__version__}",
+        help="Afficher la version et quitter",
     )
+    parser.add_argument("-h", "--help", action="help", help="Afficher cette aide et quitter")
+    parser._positionals.title = "arguments"
+    parser._optionals.title = "options"
     return parser
 
 
