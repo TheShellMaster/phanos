@@ -39,7 +39,17 @@ automatiquement.
 phanos                 # dans le dossier du projet
 phanos ~/mon/projet    # ou en indiquant le dossier
 phanos -c              # reprendre la dernière session
+phanos -s ses_…        # reprendre une session précise
 ```
+
+### Sans interface (scripts, CI)
+
+```sh
+phanos -p "corrige le test qui échoue"      # actions qui modifient le projet refusées
+phanos -y -p "corrige le test qui échoue"   # tout autoriser (dossiers de confiance)
+```
+
+Code de retour : `0` succès, `1` erreur ou action refusée, `2` aucun provider configuré.
 
 | Saisie | Effet |
 |---|---|
