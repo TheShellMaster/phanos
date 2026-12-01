@@ -650,7 +650,9 @@ async def _list(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     root = ctx.resolve(str(args.get("path") or "."))
     await ctx.guard_external(root)
     _require_dir(root)
-    extra_ignore = [str(x) for x in (args.get("ignore") or [])]
+    raw_ignore = args.get("ignore") or []
+    # Un modèle peut envoyer un seul motif en texte : ne pas l'itérer caractère par caractère.
+    extra_ignore = [raw_ignore] if isinstance(raw_ignore, str) else [str(x) for x in raw_ignore]
     lines: list[str] = [f"{root}/"]
     count = 0
 

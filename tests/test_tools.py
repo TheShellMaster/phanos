@@ -493,3 +493,11 @@ def test_multiedit_bad_items_and_string_booleans(isolated_dirs):
         run(T._edit({"filePath": "a.py", "oldString": "y", "newString": "w", "replaceAll": "false"}, c))
     run(T._edit({"filePath": "a.py", "oldString": "y", "newString": "w", "replaceAll": "true"}, c))
     assert f.read_text() == "w w\n"
+
+
+def test_list_ignore_as_single_string(isolated_dirs):
+    (isolated_dirs / "build").mkdir()
+    (isolated_dirs / "a.txt").write_text("")
+    (isolated_dirs / "b").write_text("")
+    out = run(T._list({"ignore": "build"}, ctx(isolated_dirs))).output
+    assert "build" not in out and "a.txt" in out and "- b" in out
