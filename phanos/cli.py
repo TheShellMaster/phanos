@@ -73,6 +73,8 @@ def _subcommand(argv: list[str]) -> int | None:
     sp.add_argument("--port", type=int, default=4317, help="Port (défaut : 4317)")
     sp.add_argument("--token", default=None, help="Jeton d'accès (ou PHANOS_SERVER_TOKEN), obligatoire hors 127.0.0.1")
     a = sp.parse_args(rest)
+    if not os.path.isdir(a.project_dir):
+        sp.error(f"dossier de projet introuvable : {a.project_dir}")
     import asyncio
 
     from phanos.server import serve

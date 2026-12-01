@@ -118,3 +118,14 @@ def test_unknown_session_and_missing_dir_rejected(monkeypatch, tmp_path, capsys)
         _cli.main()
     assert exc.value.code == 1
     assert "Session introuvable" in capsys.readouterr().err
+
+
+def test_serve_rejects_missing_dir(monkeypatch, tmp_path):
+    import pytest
+
+    from phanos import cli
+
+    monkeypatch.setattr("sys.argv", ["phanos", "serve", str(tmp_path / "absent")])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
