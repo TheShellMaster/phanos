@@ -171,3 +171,13 @@ def test_session_ids_cannot_escape_store(isolated_dirs):
     with pytest.raises(ValueError):
         store.path("../evil")
     assert store.path("ses_abc-1").name == "ses_abc-1.json"
+
+
+def test_read_only_system_diagnostics_allowed_without_asking():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    for cmd in ("df -h /", "free -h", "ps aux", "uptime", "systemctl status ssh"):
+        assert pol.evaluate("bash", cmd) == "allow", cmd
+    for cmd in ("ip addr add 1.2.3.4 dev lo", "systemctl stop ssh", "dfx"):
+        assert pol.evaluate("bash", cmd) != "allow", cmd

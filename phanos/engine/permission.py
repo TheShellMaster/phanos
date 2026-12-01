@@ -44,6 +44,29 @@ SAFE_BASH = [
     "find * -name *",
     "du -sh*",
     "uname*",
+    # Diagnostic système en lecture seule (aucune option de ces outils n'écrit).
+    "df",
+    "df *",
+    "free",
+    "free *",
+    "uptime",
+    "whoami",
+    "id",
+    "hostname",
+    "ps",
+    "ps *",
+    "lsblk",
+    "lsblk *",
+    "lscpu",
+    "lsusb",
+    "lspci",
+    "nproc",
+    "ip a",
+    "ip addr",
+    "ip -br a",
+    "ip route",
+    "systemctl status *",
+    "systemctl --failed",
     "date",
     "python --version",
     "python3 --version",
@@ -96,9 +119,16 @@ _RISKY_ARGS = re.compile(
 _OUTSIDE = re.compile(r"(^|\s)(~|/|\.\./)|(^|\s)\S*\.\.(/|\s|$)")
 
 
+# Outils de diagnostic : un chemin en argument (`df -h /`) ne révèle aucun contenu de fichier.
+_PATH_HARMLESS = {"df", "free", "ps", "lsblk", "uptime", "systemctl", "ip", "du"}
+
+
 def _is_compound(command: str) -> bool:
     """Commande chaînée, redirigée, destructrice ou visant un chemin hors du projet."""
-    return bool(_SHELL_META.search(command) or _RISKY_ARGS.search(command) or _OUTSIDE.search(command))
+    if _SHELL_META.search(command) or _RISKY_ARGS.search(command):
+        return True
+    first = command.split(maxsplit=1)[0] if command.strip() else ""
+    return first not in _PATH_HARMLESS and bool(_OUTSIDE.search(command))
 
 
 class PermissionPolicy:
