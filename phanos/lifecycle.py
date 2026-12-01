@@ -211,6 +211,16 @@ def doctor() -> int:
         code = 1
         print("    → ajoutez une clé (GROQ_API_KEY, OPENROUTER_API_KEY…) dans ~/.env ou via /provider")
     print(f"  configuration : {config_dir()}")
+    import json as _json
+
+    for cfg in (config_dir() / "config.json", Path.cwd() / ".phanos" / "config.json"):
+        if cfg.is_file():
+            try:
+                if not isinstance(_json.loads(cfg.read_text(encoding="utf-8")), dict):
+                    raise ValueError("un objet JSON {…} est attendu")
+            except (OSError, ValueError) as exc:
+                code = 1
+                print(f"{bad} {cfg} invalide, ignoré : {exc}")
     print(f"  données       : {data_dir()}")
     msg = check_for_update(force=True)
     print(f"{warn if msg else ok} mises à jour : {msg or 'à jour (ou vérification impossible)'}")
