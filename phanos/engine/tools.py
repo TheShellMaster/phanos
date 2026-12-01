@@ -106,6 +106,13 @@ def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
 
 
+def _bool(value: Any) -> bool:
+    """Booléen tolérant : certains modèles envoient "false" en texte, qui serait vrai pour bool()."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "oui")
+    return bool(value)
+
+
 def _lines(n: int) -> str:
     return f"{n} ligne" if n <= 1 else f"{n} lignes"
 
@@ -434,9 +441,11 @@ async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     content, eol = _load_text(path)
     updated, total = content, 0
     for i, e in enumerate(edits, 1):
+        if not isinstance(e, dict):
+            raise ToolError(f"Modification {i}/{len(edits)} : objet {{oldString, newString}} attendu.")
         try:
             updated, n, _ = _apply_edit(
-                updated, str(e.get("oldString") or ""), str(e.get("newString") or ""), bool(e.get("replaceAll"))
+                updated, str(e.get("oldString") or ""), str(e.get("newString") or ""), _bool(e.get("replaceAll"))
             )
         except ToolError as exc:
             raise ToolError(f"Modification {i}/{len(edits)} : {exc} Aucune modification n'a été écrite.") from exc
@@ -457,7 +466,7 @@ async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     await ctx.guard_external(path)
     old = str(args.get("oldString") if args.get("oldString") is not None else "")
     new = str(args.get("newString") if args.get("newString") is not None else "")
-    replace_all = bool(args.get("replaceAll"))
+    replace_all = _bool(args.get("replaceAll"))
     if old == new:
         raise ToolError("`oldString` et `newString` sont identiques : aucune modification.")
 

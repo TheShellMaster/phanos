@@ -478,3 +478,18 @@ def test_bash_always_never_generalizes_destructive_commands():
     assert pol.evaluate("bash", "git push --force origin main") == "ask"
     pol.remember("bash", "npm test")
     assert pol.evaluate("bash", "npm test -- --watch") == "allow"
+
+
+def test_multiedit_bad_items_and_string_booleans(isolated_dirs):
+    import pytest
+
+    f = isolated_dirs / "a.py"
+    f.write_text("y y\n")
+    c = ctx(isolated_dirs)
+    run(T._read({"filePath": "a.py"}, c))
+    with pytest.raises(T.ToolError, match="objet"):
+        run(T._multiedit({"filePath": "a.py", "edits": ["x"]}, c))
+    with pytest.raises(T.ToolError):  # "false" ne vaut pas true : 2 occurrences → ambigu
+        run(T._edit({"filePath": "a.py", "oldString": "y", "newString": "w", "replaceAll": "false"}, c))
+    run(T._edit({"filePath": "a.py", "oldString": "y", "newString": "w", "replaceAll": "true"}, c))
+    assert f.read_text() == "w w\n"
