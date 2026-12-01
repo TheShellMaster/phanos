@@ -20,7 +20,7 @@
 - Outil `read` : lecture au-delà de la fin signalée (au lieu de « fichier vide ») ; `write` sur un dossier : message explicite.
 - Outil `bash` : une commande qui lance un processus en arrière-plan (`… &`) rend la main tout de suite au lieu d'attendre sa fin.
 - Outils `edit`, `multiedit`, `write` : les fichiers en fins de ligne Windows (CRLF) le restent au lieu d'être convertis en entier.
-- Outil `grep` : chemins relatifs au projet et message clair pour une expression régulière invalide.
+- Outils `grep` et `glob` : chemins relatifs au projet et message clair pour une expression régulière invalide.
 - Outil `read` : une ligne très longue tronquée indique combien de caractères manquent.
 - Outil `write` : refuse d'écraser un fichier modifié depuis sa dernière lecture (vos changements faits pendant la session sont préservés).
 - Outils `read` et `bash` : `offset`, `limit`, `timeout` non numériques donnent une erreur claire ; un délai négatif ou trop court est relevé à 1 s.

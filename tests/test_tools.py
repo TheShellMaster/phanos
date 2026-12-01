@@ -363,3 +363,9 @@ def test_write_refuses_to_clobber_external_change(isolated_dirs):
     run(T._read({"filePath": "f.txt"}, c))
     run(T._write({"filePath": "f.txt", "content": "ok\n"}, c))
     assert f.read_text() == "ok\n"
+
+
+def test_glob_returns_project_relative_paths(isolated_dirs):
+    (isolated_dirs / "src").mkdir()
+    (isolated_dirs / "src" / "a.py").write_text("")
+    assert run(T._glob({"pattern": "**/*.py"}, ctx(isolated_dirs))).output == "src/a.py"

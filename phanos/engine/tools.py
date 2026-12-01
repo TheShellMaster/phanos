@@ -489,7 +489,7 @@ async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
     hits = await asyncio.to_thread(run)
     shown = hits[:100]
-    out = "\n".join(str(p) for p in shown) or "Aucun fichier trouvé."
+    out = "\n".join(_rel(ctx, p) for p in shown) or "Aucun fichier trouvé."
     if len(hits) > 100:
         out += f"\n\n[{len(hits) - 100} résultats supplémentaires : affinez le motif]"
     return ToolResult(out, title=pattern, metadata={"count": len(hits)})
