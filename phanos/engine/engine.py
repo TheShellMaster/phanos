@@ -248,8 +248,9 @@ class PhanosEngine:
 
     def last_model(self) -> str:
         try:
-            return str(json.loads((data_dir() / "state.json").read_text()).get("model") or "")
-        except (OSError, json.JSONDecodeError):
+            state = json.loads((data_dir() / "state.json").read_text())
+            return str(state.get("model") or "") or str(self.config.get("model") or "")
+        except (OSError, ValueError, AttributeError):
             return str(self.config.get("model") or "")
 
     def remember_model(self, full_id: str) -> None:

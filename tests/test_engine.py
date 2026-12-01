@@ -148,3 +148,13 @@ def test_corrupt_session_files_are_skipped(isolated_dirs):
     (store.root / "ses_c.json").write_text('{"id": "ses_c", "messages": "pas une liste"}')
     assert store.list() == []
     assert store.load("ses_b") is None
+
+
+def test_corrupt_state_file_falls_back_to_config(isolated_dirs):
+    from phanos.engine.config import data_dir
+    from phanos.engine.engine import PhanosEngine
+
+    data_dir().mkdir(parents=True, exist_ok=True)
+    (data_dir() / "state.json").write_text("[]")
+    eng = PhanosEngine(str(isolated_dirs))
+    assert isinstance(eng.last_model(), str)
