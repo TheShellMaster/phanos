@@ -116,9 +116,9 @@ if __name__ == "__main__":
 class TestEarlyPrompt(unittest.IsolatedAsyncioTestCase):
     async def test_prompt_before_backend_ready_is_queued(self) -> None:
         app = PhanosApp()
-        async with app.run_test(size=(120, 40)) as pilot:
+        async with app.run_test(size=(120, 40)):
             app._backend_ready = False
+            app._early_prompts.clear()
             await app.submit_user_prompt("bonjour")
-            await pilot.pause(0.1)
             self.assertEqual(app._early_prompts, ["bonjour"])
             self.assertTrue(app.is_busy)
