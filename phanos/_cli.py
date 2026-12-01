@@ -372,6 +372,8 @@ def main() -> None:
     project_dir = os.path.abspath(args.project_dir)
     if not os.path.isdir(project_dir):
         parser.error(f"dossier de projet introuvable : {args.project_dir}")
+    if args.yes and args.prompt is None:
+        parser.error("--yes ne s'utilise qu'avec -p (l'interface demande toujours votre accord)")
     if args.session and PhanosEngine(project_dir=project_dir).store.load(args.session) is None:
         print(f"Session introuvable : {args.session} (voir phanos --sessions)", file=sys.stderr)
         raise SystemExit(1)

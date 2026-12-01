@@ -188,3 +188,13 @@ def test_export_to_unwritable_path_is_clean(isolated_dirs):
         timeout=60,
     )
     assert r.returncode == 1 and "Écriture impossible" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_yes_without_prompt_is_rejected(tmp_path):
+    import subprocess
+    import sys
+
+    r = subprocess.run(
+        [sys.executable, "-m", "phanos", "-y", str(tmp_path)], capture_output=True, text=True, timeout=60
+    )
+    assert r.returncode == 2 and "--yes" in r.stderr
