@@ -64,6 +64,27 @@ def _version_tuple(v: str) -> tuple[int, ...]:
     return tuple(out)
 
 
+def _direct_url() -> str | None:
+    """URL d'origine (PEP 610) si Phanos a été installé depuis git / une URL, sinon None."""
+    try:
+        from importlib.metadata import distribution
+
+        raw = distribution(PACKAGE).read_text("direct_url.json")
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        info = json.loads(raw)
+    except ValueError:
+        return None
+    url = str(info.get("url") or "")
+    vcs = info.get("vcs_info") or {}
+    if vcs.get("vcs") == "git" and url:
+        return f"git+{url}"
+    return url or None
+
+
 def check_for_update(force: bool = False) -> str | None:
     """Renvoie un message court si une mise à jour existe (résultat mis en cache 24 h), sinon None."""
     if os.environ.get("PHANOS_NO_UPDATE_CHECK"):
@@ -73,7 +94,7 @@ def check_for_update(force: bool = False) -> str | None:
         data = json.loads(cache.read_text(encoding="utf-8"))
         if not force and time.time() - float(data.get("at", 0)) < CHECK_EVERY_S:
             return data.get("message") or None
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError, TypeError):
         pass
     message: str | None = None
     inst = detect_install()
@@ -83,7 +104,8 @@ def check_for_update(force: bool = False) -> str | None:
                 behind = _run(["git", "rev-list", "--count", "HEAD..@{u}"], cwd=inst.source).stdout.strip()
                 if behind.isdigit() and int(behind) > 0:
                     message = f"{behind} nouveau(x) commit(s) disponible(s) : lancez `phanos upgrade`."
-        else:
+        elif _direct_url() is None:
+            # Installé depuis PyPI uniquement : sinon le nom pourrait désigner un autre paquet.
             import httpx
 
             r = httpx.get(f"https://pypi.org/pypi/{PACKAGE}/json", timeout=5)
@@ -129,7 +151,8 @@ def upgrade() -> int:
         if r.returncode:
             return r.returncode
     else:
-        r = _run([sys.executable, "-m", "pip", "install", "--upgrade", PACKAGE])
+        source = _direct_url() or PACKAGE
+        r = _run([sys.executable, "-m", "pip", "install", "--upgrade", source])
         print(r.stdout.strip()[-800:] or r.stderr.strip()[-800:])
         if r.returncode:
             return r.returncode

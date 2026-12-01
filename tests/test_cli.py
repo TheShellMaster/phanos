@@ -140,3 +140,20 @@ def test_doctor_flags_invalid_config(isolated_dirs, monkeypatch, capsys):
     (config_dir() / "config.json").write_text("{oups")
     assert lifecycle.doctor() == 1
     assert "JSON invalide ligne 1, colonne 2" in capsys.readouterr().out
+
+
+def test_upgrade_uses_install_source_not_pypi_name(monkeypatch):
+    from phanos import lifecycle
+
+    monkeypatch.setattr(lifecycle, "_direct_url", lambda: "git+https://example.com/phanos.git")
+    calls = []
+    inst = type("I", (), {"method": "pip", "source": None, "describe": lambda self: "pip"})()
+    monkeypatch.setattr(lifecycle, "detect_install", lambda: inst)
+
+    class R:
+        returncode = 1
+        stdout = stderr = ""
+
+    monkeypatch.setattr(lifecycle, "_run", lambda cmd, **kw: calls.append(cmd) or R())
+    lifecycle.upgrade()
+    assert calls[0][-1] == "git+https://example.com/phanos.git"
