@@ -32,7 +32,12 @@ SAFE_BASH = [
     "git diff*",
     "git log*",
     "git show*",
-    "git branch*",
+    "git branch",
+    "git branch -a*",
+    "git branch -r*",
+    "git branch -v*",
+    "git branch --list*",
+    "git branch --show-current",
     "git remote -v",
     "rg *",
     "grep *",
@@ -75,7 +80,12 @@ def _as_table(rule: Any) -> dict[str, Action]:
 
 
 _SHELL_META = re.compile(r"[;&|`<>\n]|\$\(")
-_RISKY_ARGS = re.compile(r"(^|\s)(-delete|-exec|-execdir|-ok|-okdir|-fprint\S*|-fls)(\s|$)")
+_RISKY_ARGS = re.compile(
+    r"(^|\s)(-delete|-exec|-execdir|-ok|-okdir|-fprint\S*|-fls)(\s|$)"
+    # rg --pre exécute un programme ; --output / tree -o écrivent un fichier.
+    r"|(^|\s)(--pre|--pre-glob|--output|--ext-diff|--textconv)(=|\s|$)"
+    r"|^tree\b.*\s-o(\s|$)"
+)
 _OUTSIDE = re.compile(r"(^|\s)(~|/|\.\./)|(^|\s)\S*\.\.(/|\s|$)")
 
 

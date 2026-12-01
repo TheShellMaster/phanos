@@ -288,3 +288,13 @@ def test_search_tools_reject_missing_or_file_path(isolated_dirs):
             run(fn({**args, "path": "nope"}, c))
         with pytest.raises(T.ToolError, match="pas un dossier"):
             run(fn({**args, "path": "f.txt"}, c))
+
+
+def test_safe_bash_rejects_writing_or_executing_flags():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    for cmd in ["git branch -D main", "rg --pre sh x", "git diff --output=f", "git log --output f", "tree -o f"]:
+        assert pol.evaluate("bash", cmd) == "ask", cmd
+    for cmd in ["git branch", "git branch -a", "rg motif", "git diff HEAD", "tree src"]:
+        assert pol.evaluate("bash", cmd) == "allow", cmd
