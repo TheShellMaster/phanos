@@ -15,6 +15,7 @@
 - `upgrade --help` et `doctor --help` affichent l'aide au lieu d'exécuter la commande.
 - `phanos -p` : code de retour 1 si une action est refusée ; résumés d'outils lisibles.
 - Outil `glob` : `**/*.py` trouve aussi les fichiers à la racine (et `src/**/*.py` ceux de `src/`).
+- Outil `webfetch` : titre de page séparé, listes conservées, plus de « - » parasite venant de `<link>`.
 
 ## 0.2.0 — 2026-12-01
 

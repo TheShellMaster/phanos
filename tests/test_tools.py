@@ -111,3 +111,13 @@ def test_non_chat_models_are_excluded():
         assert _NON_CHAT.search(mid), mid
     for mid in ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "qwen/qwen3-32b", "deepseek-chat"]:
         assert not _NON_CHAT.search(mid), mid
+
+
+def test_html_to_text():
+    out = T._html_to_text(
+        "<html><head><title>Titre</title><link rel=icon></head>"
+        "<body><h1>Haut</h1><p>Un</p><ul><li>a</li><li>b &amp; c</li></ul><script>x()</script></body></html>"
+    )
+    assert out.startswith("# Titre\n\nHaut")
+    assert "- a\n- b & c" in out
+    assert "x()" not in out and "TitreHaut" not in out

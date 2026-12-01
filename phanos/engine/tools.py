@@ -526,12 +526,19 @@ async def _todoread(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
 # ---------------------------------------------------------------------------- webfetch
 def _html_to_text(raw: str) -> str:
-    raw = re.sub(r"(?is)<(script|style|noscript|svg).*?</\1>", "", raw)
-    raw = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</h[1-6]>", "\n", raw)
-    raw = re.sub(r"(?i)<li[^>]*>", "- ", raw)
+    title = re.search(r"(?is)<title[^>]*>(.*?)</title>", raw)
+    raw = re.sub(r"(?is)<head\b.*?</head>", "", raw)
+    raw = re.sub(r"(?is)<(script|style|noscript|svg|template)\b.*?</\1>", "", raw)
+    block = r"p|div|h[1-6]|tr|section|article|header|footer|main|nav|ul|ol|table|blockquote|pre"
+    raw = re.sub(rf"(?i)<br\s*/?>|</?(?:{block})\b[^>]*>", "\n", raw)
+    raw = re.sub(r"(?i)\n?<li\b[^>]*>", "\n- ", raw)
     raw = re.sub(r"<[^>]+>", "", raw)
     raw = html.unescape(raw)
-    return re.sub(r"\n\s*\n+", "\n\n", raw).strip()
+    raw = re.sub(r"[ \t]+", " ", raw)
+    text = re.sub(r"\n\s*\n+", "\n\n", raw).strip()
+    if title and title.group(1).strip():
+        text = f"# {html.unescape(title.group(1).strip())}\n\n{text}"
+    return text
 
 
 async def _webfetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
