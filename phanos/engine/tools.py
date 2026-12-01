@@ -656,6 +656,10 @@ async def _list(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
             if count >= 300:
                 return
             count += 1
+            if p.is_symlink():
+                # Lien affiché mais jamais suivi : il peut pointer hors du projet (ex. `/`).
+                lines.append("  " * depth + f"- {p.name} -> {os.readlink(p)}")
+                continue
             lines.append("  " * depth + ("- " + p.name + ("/" if p.is_dir() else "")))
             if p.is_dir() and depth < 3:
                 rec(p, depth + 1)

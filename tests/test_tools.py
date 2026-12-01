@@ -430,3 +430,13 @@ def test_grep_fallback_reads_latin1_skips_binary(isolated_dirs, monkeypatch):
     (isolated_dirs / "b.bin").write_bytes(b"\0cafe")
     out = run(T._grep({"pattern": "caf"}, ctx(isolated_dirs))).output
     assert "v.txt:1:café" in out and "b.bin" not in out
+
+
+def test_list_does_not_follow_symlinks(isolated_dirs):
+    import os
+
+    proj = isolated_dirs / "p"
+    proj.mkdir()
+    os.symlink("/", proj / "lien")
+    out = run(T._list({"path": str(proj)}, ctx(proj))).output
+    assert "lien -> /" in out and "etc/" not in out
