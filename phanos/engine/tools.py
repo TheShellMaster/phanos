@@ -595,8 +595,19 @@ async def _webfetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         raise ToolError("L'URL doit commencer par http:// ou https://")
     fmt = str(args.get("format") or "text")
     await ctx.ask("webfetch", [url], {"url": url})
+    limit = 5 * 1024 * 1024
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http:
-        resp = await http.get(url, headers={"User-Agent": "phanos-agent"})
+        async with http.stream("GET", url, headers={"User-Agent": "phanos-agent"}) as stream:
+            buf = bytearray()
+            async for part in stream.aiter_bytes():
+                buf += part
+                if len(buf) > limit:
+                    break
+            # Octets déjà décompressés : on retire content-encoding pour ne pas décoder deux fois.
+            headers = {
+                k: v for k, v in stream.headers.items() if k.lower() not in ("content-encoding", "content-length")
+            }
+            resp = httpx.Response(stream.status_code, headers=headers, content=bytes(buf[:limit]))
     if resp.status_code >= 400:
         raise ToolError(f"HTTP {resp.status_code} pour {url}")
     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()

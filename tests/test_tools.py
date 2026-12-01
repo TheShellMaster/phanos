@@ -247,3 +247,32 @@ def test_webfetch_binary_not_dumped(isolated_dirs, monkeypatch):
     monkeypatch.setattr(T.httpx, "AsyncClient", client)
     out = run(T._webfetch({"url": "https://example.com/a.png"}, ctx(isolated_dirs))).output
     assert out.startswith("Contenu non textuel (image/png")
+
+
+def test_webfetch_caps_download(isolated_dirs, monkeypatch):
+    import httpx
+
+    def handler(request):
+        return httpx.Response(200, content=b"a" * (6 * 1024 * 1024), headers={"content-type": "text/plain"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(T.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    out = run(T._webfetch({"url": "https://example.com/big.txt"}, ctx(isolated_dirs))).output
+    assert len(out) < 100_000
+
+
+def test_webfetch_gzip_response(isolated_dirs, monkeypatch):
+    import gzip
+
+    import httpx
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=gzip.compress(b"<html><body><p>bonjour</p></body></html>"),
+            headers={"content-type": "text/html", "content-encoding": "gzip"},
+        )
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(T.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    assert run(T._webfetch({"url": "https://example.com"}, ctx(isolated_dirs))).output == "bonjour"
