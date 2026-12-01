@@ -136,3 +136,15 @@ def test_invalid_config_warns(isolated_dirs, capsys):
     assert "JSON invalide ligne 1" in capsys.readouterr().err
     assert C._read_json(isolated_dirs / "absent.json") == {}
     assert capsys.readouterr().err == ""
+
+
+def test_corrupt_session_files_are_skipped(isolated_dirs):
+    from phanos.engine.engine import SessionStore
+
+    store = SessionStore()
+    store.root.mkdir(parents=True, exist_ok=True)
+    (store.root / "ses_a.json").write_text("{oups")
+    (store.root / "ses_b.json").write_text("[]")
+    (store.root / "ses_c.json").write_text('{"id": "ses_c", "messages": "pas une liste"}')
+    assert store.list() == []
+    assert store.load("ses_b") is None

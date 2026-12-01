@@ -87,7 +87,10 @@ class Session:
         s = cls(data["id"], data.get("directory", ""), data.get("title", ""))
         s.created = float(data.get("created", time.time()))
         s.updated = float(data.get("updated", s.created))
-        s.messages = list(data.get("messages") or [])
+        msgs = data.get("messages") or []
+        if not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs):
+            raise ValueError("messages de session invalides")
+        s.messages = msgs
         s.todos = list(data.get("todos") or [])
         s.agent = str(data.get("agent") or "build")
         s.snapshots = list(data.get("snapshots") or [])
@@ -124,7 +127,7 @@ class SessionStore:
     def load(self, sid: str) -> Session | None:
         try:
             return Session.from_json(json.loads((self.root / f"{sid}.json").read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
 
     def list(self, directory: str | None = None) -> list[Session]:
@@ -132,7 +135,7 @@ class SessionStore:
         for p in self.root.glob("*.json"):
             try:
                 s = Session.from_json(json.loads(p.read_text(encoding="utf-8")))
-            except (OSError, json.JSONDecodeError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
             if not s.messages:
                 if time.time() - s.updated > 60:
