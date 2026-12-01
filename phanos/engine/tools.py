@@ -479,6 +479,38 @@ def _require_dir(root: Path) -> None:
         raise ToolError(f"{root} est un fichier, pas un dossier. Utilisez l'outil `read`.")
 
 
+def _glob_match(path: str, pattern: str) -> bool:
+    """Glob façon shell : `*` et `?` ne traversent pas `/`, `**` couvre plusieurs dossiers."""
+    rx = _GLOB_CACHE.get(pattern)
+    if rx is None:
+        out, i = "", 0
+        while i < len(pattern):
+            c = pattern[i]
+            if pattern.startswith("**", i):
+                out, i = out + ".*", i + 2
+                continue
+            if c == "*":
+                out += "[^/]*"
+            elif c == "?":
+                out += "[^/]"
+            elif c == "[":
+                j = pattern.find("]", i + 1)
+                if j == -1:
+                    out += re.escape(c)
+                else:
+                    body = pattern[i + 1 : j].replace("\\", "\\\\")
+                    out += "[^" + body[1:] + "]" if body.startswith("!") else "[" + body + "]"
+                    i = j
+            else:
+                out += re.escape(c)
+            i += 1
+        rx = _GLOB_CACHE[pattern] = re.compile(out + r"\Z", re.S)
+    return rx.match(path) is not None
+
+
+_GLOB_CACHE: dict[str, re.Pattern[str]] = {}
+
+
 async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     pattern = str(args.get("pattern") or "")
     root = ctx.resolve(str(args.get("path") or "."))
@@ -503,7 +535,7 @@ async def _glob(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         hits = []
         for p in _walk(root):
             rel = str(p.relative_to(root))
-            if any(fnmatch.fnmatch(rel, q) for q in pats) or fnmatch.fnmatch(p.name, pattern):
+            if any(_glob_match(rel, q) for q in pats) or ("/" not in pattern and _glob_match(p.name, pattern)):
                 hits.append(p)
         hits.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
         return hits

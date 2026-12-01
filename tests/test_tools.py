@@ -395,3 +395,13 @@ def test_bash_end_of_huge_output_kept(isolated_dirs):
     out = run(T._bash({"command": cmd, "description": "x"}, ctx(isolated_dirs)))
     text = out.output if hasattr(out, "output") else str(out)
     assert "FIN-OK" in text and "\x00" not in text
+
+
+def test_glob_star_does_not_cross_directories(isolated_dirs):
+    (isolated_dirs / "src" / "sub").mkdir(parents=True)
+    for f in ("src/a.py", "src/sub/b.py", "c.py"):
+        (isolated_dirs / f).write_text("x")
+    c = ctx(isolated_dirs)
+    assert run(T._glob({"pattern": "src/*.py"}, c)).output.split() == ["src/a.py"]
+    assert set(run(T._glob({"pattern": "src/**/*.py"}, c)).output.split()) == {"src/a.py", "src/sub/b.py"}
+    assert len(run(T._glob({"pattern": "*.py"}, c)).output.split()) == 3
