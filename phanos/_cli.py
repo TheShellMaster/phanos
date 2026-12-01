@@ -282,7 +282,12 @@ async def _run_single_prompt_cli(
         await send_task
         final_text = "\n".join(v.strip() for v in text_parts.values() if v.strip())
         if final_text:
-            console.print(final_text)
+            if console.is_terminal:
+                from rich.markdown import Markdown
+
+                console.print(Markdown(final_text))
+            else:
+                console.print(final_text, markup=False, highlight=False)
         return 1 if failed else 0
     finally:
         await client.close()
