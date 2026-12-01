@@ -228,6 +228,8 @@ def doctor() -> int:
         f"{ok if usable else bad} providers utilisables : "
         + (", ".join(f"{n} ({c} modèles)" for n, c in usable) or "aucun")
     )
+    # Ollama local est sondé par défaut : absent, ce n'est pas une anomalie à signaler.
+    silent = [n for n in silent if not (n == "Ollama (local)" and not _ollama_configured())]
     if silent:
         print(f"{warn} configurés mais injoignables ou sans modèle : {', '.join(silent)}")
     if not usable:
@@ -251,3 +253,7 @@ def doctor() -> int:
     msg = check_for_update(force=True)
     print(f"{warn if msg else ok} mises à jour : {msg or 'à jour (ou vérification impossible)'}")
     return code
+
+
+def _ollama_configured() -> bool:
+    return bool(os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_BASE_URL"))
