@@ -200,6 +200,8 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     end = offset - 1 + len(window)
     if end < len(lines):
         body += f"\n\n[Fichier tronqué : {len(lines)} lignes au total. Poursuivre avec offset={end + 1}]"
+    if not body and lines:
+        body = f"(aucune ligne à partir de la ligne {offset} : le fichier compte {len(lines)} lignes)"
     ctx.read_files.add(str(path))
     return ToolResult(
         body or "(fichier vide)", title=_rel(ctx, path), metadata={"lines": len(window), "total": len(lines)}
@@ -210,6 +212,8 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
     content = str(args.get("content") if args.get("content") is not None else "")
+    if path.is_dir():
+        raise ToolError(f"{path} est un dossier : indiquez un chemin de fichier.")
     existed = path.exists()
     if existed and str(path) not in ctx.read_files:
         raise ToolError(f"Lisez d'abord {path} avec `read` avant de l'écraser.")

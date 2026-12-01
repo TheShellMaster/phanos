@@ -121,3 +121,15 @@ def test_html_to_text():
     assert out.startswith("# Titre\n\nHaut")
     assert "- a\n- b & c" in out
     assert "x()" not in out and "TitreHaut" not in out
+
+
+def test_read_past_end_and_write_on_dir(isolated_dirs):
+    c = ctx(isolated_dirs)
+    (isolated_dirs / "a.txt").write_text("un\ndeux\n")
+    (isolated_dirs / "d").mkdir()
+    out = run(T._read({"filePath": "a.txt", "offset": 10}, c)).output
+    assert "compte 2 lignes" in out
+    import pytest
+
+    with pytest.raises(T.ToolError, match="dossier"):
+        run(T._write({"filePath": "d", "content": "x"}, c))

@@ -16,6 +16,7 @@
 - `phanos -p` : code de retour 1 si une action est refusée ; résumés d'outils lisibles.
 - Outil `glob` : `**/*.py` trouve aussi les fichiers à la racine (et `src/**/*.py` ceux de `src/`).
 - Outil `webfetch` : titre de page séparé, listes conservées, plus de « - » parasite venant de `<link>`.
+- Outil `read` : lecture au-delà de la fin signalée (au lieu de « fichier vide ») ; `write` sur un dossier : message explicite.
 - `phanos -p` lit l'invite sur l'entrée standard (`echo … | phanos -p`) ; `phanos doctor` sans codes couleur hors terminal.
 - `-s` avec une session inconnue ne crée plus une session à ce nom (erreur, code 1) ; dossier de projet inexistant refusé (code 2), y compris par `phanos serve`.
 - `phanos --models` redirigé (`| grep`, fichier) : une ligne par modèle, sans logo ni couleurs.
