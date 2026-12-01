@@ -1,5 +1,17 @@
 # Changelog
 
+## Non publié
+
+### Corrigé
+- Les fichiers joints avec `@` comptent comme lus : l'agent peut les modifier directement.
+- Titre de session sans le contenu des pièces jointes ; chemins affichés relatifs au projet.
+- `phanos -p` : erreurs lisibles, code de retour non nul, aide si aucun provider ; `-c` et `-s` reprennent la session.
+- `phanos doctor` vérifie que les providers répondent et compte leurs modèles.
+- Sélecteur de modèles : filtre au clavier (plusieurs mots), Entrée valide ; modèles audio, voix et filtres exclus.
+- `/provider` : Entrée enregistre, erreur de connexion explicite.
+- Fenêtre de permission : touches o / t / n.
+- Libellés des outils et du spinner en français.
+
 ## 0.2.0 — 2026-12-01
 
 ### Ajouté

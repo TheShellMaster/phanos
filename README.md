@@ -60,6 +60,9 @@ phanos -c              # reprendre la dernière session
 | `ctrl+n` / `F3` | nouvelle session / liste des sessions |
 | `F2` | choix du modèle |
 | `F4` | rédiger le message dans `$EDITOR` |
+| `@fichier` | joindre un fichier ou un dossier |
+| `!commande` | lancer une commande shell |
+| `/` | liste des commandes |
 
 Un clic sur un message ouvre ses options : copier, modifier et renvoyer, revenir à ce point,
 bifurquer dans une nouvelle session, exporter.
