@@ -3,12 +3,12 @@
 ## What this repo is
 
 - French marketing site for **Phanos**: `index.html` + `home.css` + `home.js` (homepage), `styles.css` (tokens, fonts, header/footer shared with the legal pages), `assets/`. No framework, no build.
-- Lives on the `site` branch of the Phanos repo (the CLI code is on `main`). Deployable as-is on GitHub Pages (`.github/workflows/pages.yml`, `.nojekyll`) or Vercel (`vercel.json`, no build step). Keep every path relative so it works under a Pages sub-path.
+- Lives on the `site` branch of the Phanos repo (the CLI code is on `main`). Deployed on Vercel (`vercel.json`, no build step) at https://phanos-site.vercel.app. Keep every path relative so it works under a Pages sub-path.
 - `phenix-frames.js`: braille phoenix frames generated from the CLI (`phanos/ui/widgets/phoenix/petit_phenix.py`); regenerate when the sprite changes.
 
 ## No toolchain — do not invent one
 
-- There is **no `package.json`, no lockfile, no bundler, no linter/formatter, no tests, no CI besides the Pages deploy workflow, and no task runner**. Never run install commands (`npm install`, `pip install`) or scaffold tooling; nothing here is installed.
+- There is **no `package.json`, no lockfile, no bundler, no linter/formatter, no tests, no CI, and no task runner**. Never run install commands (`npm install`, `pip install`) or scaffold tooling; nothing here is installed.
 - The site is plain static files. Every asset path is relative, so opening `index.html` over `file://` works. To test in a browser over HTTP: `python3 -m http.server 8080` from the repo root.
 
 ## The only real developer commands
