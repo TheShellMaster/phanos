@@ -465,3 +465,16 @@ def test_webfetch_redirect_to_other_host_asks_again(isolated_dirs, monkeypatch):
     out = run(T._webfetch({"url": "https://a.example/start"}, c)).output
     assert out == "arrivé"
     assert asked == ["https://a.example/start", "https://b.example/fin"]
+
+
+def test_bash_always_never_generalizes_destructive_commands():
+    from phanos.engine.permission import PermissionPolicy
+
+    pol = PermissionPolicy({})
+    pol.remember("bash", "rm -rf build")
+    assert pol.evaluate("bash", "rm -rf build") == "allow"
+    assert pol.evaluate("bash", "rm -rf /") == "ask"
+    pol.remember("bash", "git push --force-with-lease")
+    assert pol.evaluate("bash", "git push --force origin main") == "ask"
+    pol.remember("bash", "npm test")
+    assert pol.evaluate("bash", "npm test -- --watch") == "allow"

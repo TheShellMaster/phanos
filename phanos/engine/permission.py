@@ -137,8 +137,16 @@ class PermissionPolicy:
     def remember(self, permission: str, pattern: str) -> None:
         # « always » sur une commande : on autorise le même programme + sous-commande.
         if permission == "bash":
-            head = " ".join(pattern.split()[:2])
-            pattern = f"{head}*"
+            words = pattern.split()
+            # Programme destructeur ou 2e mot en option (`rm -rf`, `git push --force`…) :
+            # on ne mémorise que la commande exacte, jamais un préfixe généralisable.
+            exact = (
+                (words and words[0] in _NO_WILDCARD)
+                or " ".join(words[:2]) in _NO_WILDCARD
+                or (len(words) > 1 and words[1].startswith("-"))
+            )
+            if not exact:
+                pattern = f"{' '.join(words[:2])}*"
         elif permission == "webfetch":
             # « Toujours » vaut pour ce site seulement, pas pour tout le réseau
             # (adresses locales, métadonnées cloud…).
@@ -149,3 +157,25 @@ class PermissionPolicy:
         elif permission != "external_directory":
             pattern = "*"
         self.session_allow.setdefault(permission, set()).add(pattern)
+
+
+_NO_WILDCARD = {
+    "git push",
+    "git reset",
+    "git clean",
+    "git checkout",
+    "git rebase",
+    "rm",
+    "rmdir",
+    "sudo",
+    "doas",
+    "dd",
+    "mkfs",
+    "chmod",
+    "chown",
+    "mv",
+    "shred",
+    "truncate",
+    "kill",
+    "pkill",
+}
