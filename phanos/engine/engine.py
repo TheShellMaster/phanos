@@ -36,7 +36,7 @@ from phanos.engine.prompt import (
     AgentSpec,
     build_system_prompt,
 )
-from phanos.engine.snapshot import Snapshots
+from phanos.engine.snapshot import Snapshots, prune_orphans
 from phanos.engine.tools import TOOLS, PermissionDenied, ToolContext, ToolError
 
 DOOM_LOOP_THRESHOLD = 3
@@ -162,6 +162,8 @@ class PhanosEngine:
         self.registry = ProviderRegistry(self.config)
         self.store = SessionStore()
         self.snap = Snapshots(self.project_dir)
+        with contextlib.suppress(OSError):
+            prune_orphans()
         self.sessions: dict[str, Session] = {}
         self._subscribers: list[asyncio.Queue[dict[str, Any]]] = []
         self._running: dict[str, asyncio.Task[None]] = {}

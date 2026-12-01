@@ -61,7 +61,10 @@ class Snapshots:
             if not self._guard():
                 return None
             self._git("add", "-A", ".", check=False)
-            return self._git("write-tree")
+            tree = self._git("write-tree")
+            # Compacte les objets épars ; les instantanés de plus de deux semaines sont élagués.
+            self._git("gc", "--auto", "--quiet", check=False)
+            return tree
         except subprocess.TimeoutExpired:
             # Dossier trop lourd : on n'impose pas 60 s d'attente à chaque tour.
             self.enabled = False
@@ -127,3 +130,30 @@ class Snapshots:
         self._git("read-tree", tree)
         self._git("checkout-index", "-a", "-f")
         return files
+
+
+def prune_orphans() -> int:
+    """Supprime les instantanés dont le dossier de projet n'existe plus ; renvoie leur nombre."""
+    root = data_dir() / "snapshots"
+    removed = 0
+    if not root.is_dir():
+        return 0
+    for d in root.iterdir():
+        cfg = d / "config"
+        if not cfg.is_file():
+            continue
+        try:
+            work = next(
+                (
+                    ln.split("=", 1)[1].strip()
+                    for ln in cfg.read_text().splitlines()
+                    if ln.strip().startswith("worktree")
+                ),
+                "",
+            )
+        except OSError:
+            continue
+        if work and not Path(work).exists():
+            shutil.rmtree(d, ignore_errors=True)
+            removed += 1
+    return removed

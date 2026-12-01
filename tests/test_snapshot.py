@@ -61,3 +61,20 @@ def test_snapshot_timeout_disables_snapshots(isolated_dirs, monkeypatch):
     assert snap.take() is None
     assert not snap.enabled and "délai" in snap.disabled_reason
     assert not S.Snapshots("/").enabled
+
+
+def test_orphan_snapshots_are_pruned(isolated_dirs, tmp_path):
+    import shutil
+
+    from phanos.engine.snapshot import Snapshots, prune_orphans
+
+    gone = tmp_path / "projet_supprime"
+    gone.mkdir()
+    (gone / "a.txt").write_text("x")
+    kept = Snapshots(str(isolated_dirs))
+    (isolated_dirs / "b.txt").write_text("y")
+    s = Snapshots(str(gone))
+    assert s.take() and kept.take()
+    shutil.rmtree(gone)
+    assert prune_orphans() == 1
+    assert not s.gitdir.exists() and kept.gitdir.exists()
