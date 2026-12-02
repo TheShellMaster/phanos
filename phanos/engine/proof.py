@@ -23,7 +23,18 @@ PROVEN, NOT_PROVEN, INVALID = 0, 3, 4
 TIMEOUT = 600
 _TEST_NAMES = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "*Test.java")
 _TEST_DIRS = {"test", "tests", "__tests__", "spec"}
-_CONFIG = {"conftest.py", "pytest.ini", "tox.ini", "pyproject.toml", "setup.cfg", "package.json", "Makefile"}
+_CONFIG = {
+    "conftest.py",
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    "sitecustomize.py",
+    "tox.ini",
+    "pyproject.toml",
+    "setup.cfg",
+    "package.json",
+    "Makefile",
+}
 
 
 @dataclass
@@ -32,11 +43,14 @@ class Run:
     tail: str
 
 
-def run_check(command: str, cwd: Path, timeout: float = TIMEOUT) -> Run:
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+def run_check(
+    command: str, cwd: Path, timeout: float = TIMEOUT, prefix: list[str] | None = None, env: dict | None = None
+) -> Run:
+    """Lance la commande ; `prefix` est l'enveloppe d'isolation éventuelle (bwrap, unshare)."""
+    env = {**(os.environ if env is None else env), "PYTHONDONTWRITEBYTECODE": "1"}
     proc = subprocess.Popen(
-        command,
-        shell=True,
+        [*prefix, "/bin/sh", "-c", command] if prefix else command,
+        shell=not prefix,
         cwd=cwd,
         env=env,
         stdin=subprocess.DEVNULL,
@@ -75,17 +89,24 @@ def _named_in(command: str, project: Path) -> set[Path]:
     return found
 
 
+def is_test(rel: str) -> bool:
+    path = Path(rel)
+    return bool(_TEST_DIRS.intersection(path.parts[:-1])) or any(fnmatch.fnmatch(path.name, p) for p in _TEST_NAMES)
+
+
+def is_config(rel: str) -> bool:
+    return Path(rel).name in _CONFIG
+
+
+def is_protected(rel: str, extra: list[str] | None = None) -> bool:
+    return is_config(rel) or is_test(rel) or any(fnmatch.fnmatch(rel, p) for p in extra or [])
+
+
 def protected_files(project: Path, command: str, extra: list[str] | None = None) -> dict[str, str]:
     """Empreintes des fichiers qui fondent la preuve."""
     chosen = _named_in(command, project)
     for path in _walk(project):
-        rel = path.relative_to(project)
-        if (
-            path.name in _CONFIG
-            or _TEST_DIRS.intersection(rel.parts[:-1])
-            or any(fnmatch.fnmatch(path.name, p) for p in _TEST_NAMES)
-            or any(fnmatch.fnmatch(str(rel), p) for p in extra or [])
-        ):
+        if is_protected(str(path.relative_to(project)), extra):
             chosen.add(path)
     return {os.path.relpath(p, project): _digest(p) for p in chosen}
 
@@ -94,5 +115,5 @@ def tampered(before: dict[str, str], after: dict[str, str]) -> list[str]:
     """Fichiers de preuve modifiés ou supprimés, et configurations de test ajoutées.
     Un nouveau fichier de test n'affaiblit pas les tests existants : il est accepté."""
     changed = [p for p, h in before.items() if after.get(p) != h]
-    changed += [p for p in after if p not in before and Path(p).name in _CONFIG]
+    changed += [p for p in after if p not in before and is_config(p)]
     return sorted(changed)

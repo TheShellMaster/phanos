@@ -10,6 +10,7 @@ SUBCOMMANDS_HELP = """Sous-commandes :
   phanos upgrade                 met à jour Phanos
   phanos uninstall [--purge] [-y]  désinstalle (--purge : sessions et configuration)
   phanos doctor                  diagnostic de l'installation
+  phanos verify --prove CMD [--base REF] [--protect MOTIF] [--json] [DOSSIER]  vérifie un changement sans modèle
   phanos serve [--host H] [--port P] [--token T] [DOSSIER]  API HTTP locale"""
 
 
@@ -48,11 +49,15 @@ class FrenchParser(argparse.ArgumentParser):
 
 
 def _subcommand(argv: list[str]) -> int | None:
-    if not argv or argv[0] not in ("upgrade", "uninstall", "doctor", "serve"):
+    if not argv or argv[0] not in ("upgrade", "uninstall", "doctor", "serve", "verify"):
         return None
     from phanos import lifecycle
 
     cmd, rest = argv[0], argv[1:]
+    if cmd == "verify":
+        from phanos.engine import verify
+
+        return verify.main(rest)
     if cmd == "upgrade":
         FrenchParser(prog="phanos upgrade", description="Met à jour Phanos.").parse_args(rest)
         return lifecycle.upgrade()
