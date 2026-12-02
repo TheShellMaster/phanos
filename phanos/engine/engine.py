@@ -32,6 +32,7 @@ from phanos.engine.agents import is_primary, is_read_only, is_subagent, load_age
 from phanos.engine.config import Config, _read_json, config_dir, data_dir
 from phanos.engine.hooks import HookOutcome, HookRunner
 from phanos.engine.llm import LLMError, ProviderRegistry, usage_cost
+from phanos.engine.lsp import LspManager
 from phanos.engine.mcp import McpError, McpManager
 from phanos.engine.permission import PermissionPolicy
 from phanos.engine.prompt import (
@@ -223,6 +224,7 @@ class PhanosEngine:
         self.project_dir = str(Path(project_dir or Path.cwd()).resolve())
         self.config = Config(self.project_dir)
         self.registry = ProviderRegistry(self.config)
+        self.lsp = LspManager(self.project_dir, enabled=self.config.get("lsp", True) is not False)
         # Seule la configuration utilisateur peut lancer des serveurs MCP ; ceux du projet attendent /mcp approve.
         self.mcp = McpManager(_read_json(config_dir() / "config.json"), str(self.project_dir))
         # Les hooks exécutent des commandes shell : configuration utilisateur uniquement.
@@ -272,6 +274,7 @@ class PhanosEngine:
         for s in self.sessions.values():
             self.store.save(s)
         await self.mcp.close()
+        await self.lsp.close()
 
     # ------------------------------------------------------------------ providers
     async def get_config_providers(self) -> dict[str, Any]:
@@ -1105,6 +1108,7 @@ class PhanosEngine:
             read_files=session.read_files,
             todos=session.todos,
             run_subagent=run_subagent,
+            diagnose=self.lsp.diagnose,
         )
         try:
             if bad_json:

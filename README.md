@@ -200,6 +200,18 @@ que transformer le texte. Vous pouvez donc demander
 phanos -p "Combien de place reste-t-il sur le disque ?"   # sans interface
 ```
 
+### Diagnostics du langage (LSP)
+
+Après chaque `write`, `edit` ou `multiedit`, Phanos interroge le serveur de langage du fichier s'il est
+installé (`pyright-langserver` ou `ruff server` pour Python, `typescript-language-server`, `gopls`,
+`rust-analyzer`, `clangd`) et renvoie ses erreurs au modèle, qui peut les corriger aussitôt. Rien n'est
+installé par Phanos ; un serveur absent ou défaillant est simplement ignoré. Désactivation :
+`"lsp": false` dans la configuration, ou `PHANOS_NO_LSP=1`.
+
+### Thème
+
+`/theme` liste les thèmes, `/theme clair` (ou `sombre`, `contraste`) l'applique et l'enregistre.
+
 ## En ligne de commande
 
 ```sh

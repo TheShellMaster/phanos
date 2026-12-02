@@ -234,6 +234,13 @@ class Config:
         prov = self.data.get("provider")
         return prov if isinstance(prov, dict) else {}
 
+    def set_user(self, key: str, value: Any) -> None:
+        """Enregistre une préférence dans la configuration utilisateur (jamais celle du projet)."""
+        user_cfg = _read_json(config_dir() / "config.json")
+        user_cfg[key] = value
+        _write_json(config_dir() / "config.json", user_cfg)
+        self.reload()
+
     def save_custom_provider(self, provider_id: str, spec: dict[str, Any]) -> None:
         user_cfg = _read_json(config_dir() / "config.json")
         user_cfg.setdefault("provider", {})[provider_id] = spec

@@ -645,3 +645,29 @@ def test_websearch_requires_permission_by_default():
     from phanos.engine.permission import PermissionPolicy
 
     assert PermissionPolicy({}).evaluate("websearch", "n'importe quoi") == "ask"
+
+
+def test_glob_and_grep_fallback_respect_gitignore(isolated_dirs, monkeypatch):
+    import asyncio
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from phanos.engine import tools as T
+
+    if not shutil.which("git"):
+        pytest.skip("git absent")
+    subprocess.run(["git", "-C", str(isolated_dirs), "init", "-q"], check=True)
+    (isolated_dirs / ".gitignore").write_text("build/\n*.log\n")
+    (isolated_dirs / "build").mkdir()
+    (isolated_dirs / "build" / "gen.py").write_text("CIBLE = 1\n")
+    (isolated_dirs / "debug.log").write_text("CIBLE\n")
+    (isolated_dirs / "src.py").write_text("CIBLE = 2\n")
+    real_which = shutil.which
+    monkeypatch.setattr(T.shutil, "which", lambda name: None if name == "rg" else real_which(name))
+    ctx = _search_ctx(isolated_dirs)
+    g = asyncio.run(T.TOOLS["glob"].run({"pattern": "*.py"}, ctx)).output
+    assert "src.py" in g and "gen.py" not in g
+    r = asyncio.run(T.TOOLS["grep"].run({"pattern": "CIBLE"}, ctx)).output
+    assert "src.py" in r and "gen.py" not in r and "debug.log" not in r

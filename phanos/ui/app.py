@@ -28,6 +28,7 @@ from phanos.engine import PhanosEngine
 from phanos.engine.engine import HOOK_FEEDBACK_PREFIX, visible_user_text
 from phanos.engine.prompt import SUMMARY_PREFIX
 from phanos.ui.modals import ActionMenuModal, ModelSelectModal, PermissionModal, ProviderManagerModal, SessionListModal
+from phanos.ui.theme import DEFAULT_THEME, THEMES, ThemeFilter
 from phanos.ui.widgets.claude_tools.star_spinner import ClaudeStarSpinner
 from phanos.ui.widgets.claude_tools.tool_call_widget import ClaudeToolWidget
 from phanos.ui.widgets.phoenix.banner import PhanosBanner
@@ -63,6 +64,7 @@ SLASH_COMMANDS = [
     "/details",
     "/status",
     "/usage",
+    "/theme",
     "/cost",
     "/context",
     "/permissions",
@@ -102,6 +104,7 @@ SLASH_HELP = {
     "/details": "Détails des outils",
     "/status": "État du moteur",
     "/usage": "Tokens, coût et contexte de la session",
+    "/theme": "Thème d'affichage : sombre, clair ou contraste",
     "/cost": "Coût de la session",
     "/context": "Remplissage du contexte",
     "/permissions": "Règles d'autorisation actives",
@@ -394,6 +397,8 @@ class PhanosApp(App[None]):
         return True
 
     async def on_mount(self) -> None:
+        self._theme_filter = ThemeFilter(str(self.client.config.get("theme") or DEFAULT_THEME))
+        self._filters.append(self._theme_filter)
         self._slash_index = 0
         self._reload_custom_commands()
         self.query_one("#slash-menu", Static).display = False
@@ -402,6 +407,21 @@ class PhanosApp(App[None]):
         self.query_one("#prompt-input", Input).focus()
         self._update_footer("Découverte des providers et des modèles…")
         self._initialize_backend()
+
+    def _set_theme(self, name: str) -> None:
+        current = self._theme_filter.name
+        if not name:
+            listing = "  ".join(("● " if t == current else "○ ") + t for t in THEMES)
+            self._append_system_notice(f"Thèmes : {listing}\nUsage : /theme clair")
+            return
+        if name not in THEMES:
+            self._append_system_notice(f"Thème inconnu : {name} (choix : {', '.join(THEMES)})", is_error=True)
+            return
+        self._theme_filter.set(name)
+        self.client.config.set_user("theme", name)
+        for screen in self.screen_stack:
+            screen.refresh(repaint=True, layout=True)
+        self._append_system_notice(f"✓ Thème {name} (enregistré)")
 
     async def on_unmount(self) -> None:
         if self._sse_task is not None:
@@ -841,6 +861,9 @@ class PhanosApp(App[None]):
             return
         if cmd == "/memory":
             self._memory(arg)
+            return
+        if cmd == "/theme":
+            self._set_theme(arg.strip().lower())
             return
         if cmd == "/doctor":
             self._append_system_notice(await self._doctor_report())

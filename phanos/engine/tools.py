@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -74,6 +75,8 @@ class ToolContext:
     read_files: set[str]
     todos: list[dict[str, Any]]
     run_subagent: Callable[[str, str, str], Awaitable[str]] | None = None
+    # Diagnostics du serveur de langage après une écriture (texte vide : rien à signaler).
+    diagnose: Callable[[Path], Awaitable[str]] | None = None
 
     def resolve(self, path: str) -> Path:
         p = Path(os.path.expanduser(path or "."))
@@ -342,7 +345,21 @@ async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
     await ctx.guard_external(path)
     async with _path_lock(path):
-        return await _write_locked(path, args, ctx)
+        result = await _write_locked(path, args, ctx)
+    return await _with_diagnostics(result, path, ctx)
+
+
+async def _with_diagnostics(result: ToolResult, path: Path, ctx: ToolContext) -> ToolResult:
+    if ctx.diagnose is None or not path.is_file():
+        return result
+    try:
+        report = await ctx.diagnose(path)
+    except Exception:  # noqa: BLE001 - un serveur de langage défaillant ne doit pas faire échouer l'écriture
+        return result
+    if report:
+        result.output = f"{result.output}\n\n{report}"
+        result.metadata = {**(result.metadata or {}), "diagnostics": report}
+    return result
 
 
 async def _write_locked(path: Path, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -495,7 +512,8 @@ async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
     await ctx.guard_external(path)
     async with _path_lock(path):
-        return await _multiedit_locked(path, args, ctx)
+        result = await _multiedit_locked(path, args, ctx)
+    return await _with_diagnostics(result, path, ctx)
 
 
 async def _multiedit_locked(path: Path, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -547,7 +565,8 @@ async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return await _write({"filePath": str(path), "content": new}, ctx)
 
     async with _path_lock(path):
-        return await _edit_locked(path, old, new, replace_all, ctx)
+        result = await _edit_locked(path, old, new, replace_all, ctx)
+    return await _with_diagnostics(result, path, ctx)
 
 
 async def _edit_locked(path: Path, old: str, new: str, replace_all: bool, ctx: ToolContext) -> ToolResult:
@@ -572,7 +591,40 @@ async def _edit_locked(path: Path, old: str, new: str, replace_all: bool, ctx: T
 
 
 # ---------------------------------------------------------------------------- recherche
+def _git_files(root: Path) -> list[Path] | None:
+    """Fichiers suivis ou non suivis mais non ignorés (`.gitignore` respecté), ou None hors dépôt."""
+    if not shutil.which("git"):
+        return None
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    out = []
+    for raw in r.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", "surrogateescape")
+        parts = rel.split("/")
+        if any(d in IGNORED_DIRS or d.startswith(".") for d in parts[:-1]):
+            continue
+        path = root / rel
+        if path.is_file():  # supprimé mais encore dans l'index : ignoré
+            out.append(path)
+    return out
+
+
 def _walk(root: Path):
+    files = _git_files(root)
+    if files is not None:
+        yield from files
+        return
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not d.startswith(".")]
         for name in filenames:

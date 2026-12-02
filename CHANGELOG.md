@@ -3,6 +3,9 @@
 ## Non publié
 
 ### Ajouté
+- Diagnostics LSP : après une écriture, les erreurs du serveur de langage installé (pyright, ruff,
+  typescript-language-server, gopls, rust-analyzer, clangd) sont renvoyées au modèle.
+- `/theme` : thèmes sombre, clair et contraste, enregistrés dans la configuration.
 - Images jointes : `@capture.png` ou image glissée dans le terminal, transmise aux modèles avec vision ;
   repli automatique en texte (avec avis) pour les autres.
 - Outil `websearch` : Brave Search ou Tavily avec clé, DuckDuckGo sans clé ; accord demandé par défaut.
@@ -40,6 +43,7 @@
 - L'empreinte d'approbation d'un serveur MCP couvre tout sa définition (environnement, en-têtes).
 
 ### Corrigé
+- `glob` et `grep` sans ripgrep respectent le `.gitignore` (fichiers générés et dépendances exclus).
 - `/undo` sur un instantané élagué supprimait les fichiers récents avant d'échouer : intégrité vérifiée d'abord.
 - Éditions parallèles d'un même fichier : plus de modification perdue ; refus si le fichier change
   pendant la demande d'accord.

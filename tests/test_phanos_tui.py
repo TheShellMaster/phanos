@@ -218,3 +218,44 @@ class TestEditorFallback(unittest.IsolatedAsyncioTestCase):
             app.action_open_editor()
         self.assertTrue(any("éditeur" in s for s in shown))
         self.assertTrue((d / "AGENTS.md").exists())
+
+
+class TestTheme(unittest.IsolatedAsyncioTestCase):
+    async def test_theme_switch_recolors_and_persists(self) -> None:
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+
+        cfg = Path(tempfile.mkdtemp())
+        old = os.environ.get("PHANOS_CONFIG_DIR")
+        os.environ["PHANOS_CONFIG_DIR"] = str(cfg)
+        try:
+            app = PhanosApp(project_dir=tempfile.mkdtemp())
+            async with app.run_test(size=(100, 30)) as pilot:
+                for _ in range(150):
+                    if app.session_id:
+                        break
+                    await pilot.pause(0.2)
+                dark = app.export_screenshot()
+                self.assertIn("#151412", dark.upper())  # fond sombre d'origine
+                await app._handle_slash_command("/theme clair")
+                await pilot.pause(0.3)
+                light = app.export_screenshot().upper()
+                self.assertNotIn("#151412", light)
+                self.assertIn("#FAF7F2", light)
+                await app._handle_slash_command("/theme inexistant")
+                self.assertEqual(app._theme_filter.name, "clair")
+            self.assertEqual(json.loads((cfg / "config.json").read_text())["theme"], "clair")
+            app2 = PhanosApp(project_dir=tempfile.mkdtemp())
+            async with app2.run_test(size=(100, 30)) as pilot:
+                for _ in range(150):
+                    if app2.session_id:
+                        break
+                    await pilot.pause(0.2)
+                self.assertIn("#FAF7F2", app2.export_screenshot().upper())
+        finally:
+            if old is None:
+                os.environ.pop("PHANOS_CONFIG_DIR", None)
+            else:
+                os.environ["PHANOS_CONFIG_DIR"] = old
