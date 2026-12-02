@@ -199,3 +199,60 @@ def test_single_turn_compaction_keeps_the_request(isolated_dirs, monkeypatch):
         assert any(m.get("content") == "analyse gros.txt" for m in last_call)
 
     asyncio.run(main())
+
+
+# ------------------------------------------------------------------ outils
+
+
+def _ctx(project_dir):
+    from phanos.engine.tools import ToolContext
+
+    async def allow(*a):
+        return None
+
+    return ToolContext(
+        project_dir=str(project_dir),
+        session_id="s",
+        call_id="c",
+        agent="build",
+        abort=asyncio.Event(),
+        ask=allow,
+        update=lambda m: None,
+        read_files=set(),
+        todos=[],
+    )
+
+
+def test_cancelled_bash_leaves_no_orphan_process(isolated_dirs):
+    import subprocess
+
+    from phanos.engine.tools import TOOLS
+
+    marker = f"phanos-orphelin-{os.getpid()}"
+
+    async def main():
+        task = asyncio.create_task(TOOLS["bash"].run({"command": f"sleep 300 # {marker}"}, _ctx(isolated_dirs)))
+        await asyncio.sleep(0.5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.5)
+        ps = subprocess.run(["ps", "-eo", "stat,args"], capture_output=True, text=True).stdout
+        alive = [ln for ln in ps.splitlines() if marker in ln and not ln.startswith("Z")]
+        assert alive == []
+
+    asyncio.run(main())
+
+
+def test_read_window_in_large_file_streams(isolated_dirs, monkeypatch):
+    from phanos.engine import tools as T
+
+    monkeypatch.setattr(T, "STREAM_READ_BYTES", 1000)  # force la lecture en flux
+    (isolated_dirs / "big.log").write_text("".join(f"ligne {i}\n" for i in range(1, 501)))
+
+    async def main():
+        r = await T.TOOLS["read"].run({"filePath": "big.log", "offset": 400, "limit": 2}, _ctx(isolated_dirs))
+        assert "   400\tligne 400" in r.output and "   401\tligne 401" in r.output
+        assert "500 lignes au total" in r.output and "offset=402" in r.output
+
+    asyncio.run(main())

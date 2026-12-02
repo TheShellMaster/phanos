@@ -89,3 +89,29 @@ def test_prune_keeps_snapshots_of_unmounted_disks(isolated_dirs):
         d.mkdir(parents=True)
         (d / "config").write_text(f"[core]\n\tworktree = {work}\n")
     assert prune_orphans() == 0
+
+
+def test_incomplete_snapshot_is_refused_before_touching_files(isolated_dirs):
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from phanos.engine.snapshot import Snapshots
+
+    if not shutil.which("git"):
+        pytest.skip("git absent")
+    (isolated_dirs / "a.txt").write_text("ancien")
+    snap = Snapshots(str(isolated_dirs))
+    tree = snap.take()
+    (isolated_dirs / "a.txt").write_text("modifié")
+    (isolated_dirs / "nouveau.txt").write_text("travail précieux")
+    # Un blob élagué par `git gc` (objets non référencés de plus de deux semaines).
+    blob = subprocess.run(
+        ["git", f"--git-dir={snap.gitdir}", "rev-parse", f"{tree}:a.txt"], capture_output=True, text=True
+    ).stdout.strip()
+    (snap.gitdir / "objects" / blob[:2] / blob[2:]).unlink()
+    with pytest.raises(RuntimeError, match="Aucun fichier modifié"):
+        snap.restore(tree)
+    assert (isolated_dirs / "nouveau.txt").read_text() == "travail précieux"
+    assert (isolated_dirs / "a.txt").read_text() == "modifié"

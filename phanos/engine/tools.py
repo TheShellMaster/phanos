@@ -27,6 +27,7 @@ import httpx
 
 MAX_OUTPUT_CHARS = 30_000
 READ_DEFAULT_LIMIT = 2000
+STREAM_READ_BYTES = 8 * 1024 * 1024  # au-delà, `read` lit le fichier en flux
 MAX_LINE_CHARS = 2000
 IGNORED_DIRS = {
     ".git",
@@ -224,21 +225,31 @@ async def _bash(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
             drain()
             await asyncio.sleep(0.1)
 
-    pump_task = asyncio.create_task(pump())
-    wait_task = asyncio.create_task(proc.wait())
-    abort_task = asyncio.create_task(ctx.abort.wait())
-    done, _ = await asyncio.wait(
-        {wait_task, abort_task}, timeout=timeout_ms / 1000, return_when=asyncio.FIRST_COMPLETED
-    )
-    pump_task.cancel()
-    note = ""
-    if wait_task not in done:
-        note = "\n[commande interrompue]" if abort_task in done else f"\n[délai dépassé après {timeout_ms} ms]"
+    def kill_group() -> None:
         try:
             os.killpg(proc.pid, 9)
         except (ProcessLookupError, PermissionError):
             pass
-        pump_task.cancel()
+
+    pump_task = asyncio.create_task(pump())
+    wait_task = asyncio.create_task(proc.wait())
+    abort_task = asyncio.create_task(ctx.abort.wait())
+    try:
+        done, _ = await asyncio.wait(
+            {wait_task, abort_task}, timeout=timeout_ms / 1000, return_when=asyncio.FIRST_COMPLETED
+        )
+    except asyncio.CancelledError:
+        # Tâche annulée (fermeture de Phanos, interruption forcée) : pas de processus orphelin.
+        for task in (pump_task, wait_task, abort_task):
+            task.cancel()
+        kill_group()
+        sink.close()
+        raise
+    pump_task.cancel()
+    note = ""
+    if wait_task not in done:
+        note = "\n[commande interrompue]" if abort_task in done else f"\n[délai dépassé après {timeout_ms} ms]"
+        kill_group()
     abort_task.cancel()
     code = await proc.wait()
     drain()
@@ -264,26 +275,38 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         raise ToolError(f"Fichier introuvable : {path}.{hint}")
     if path.is_dir():
         raise ToolError(f"{path} est un dossier. Utilisez l'outil `list`.")
-    raw = path.read_bytes()
-    if b"\x00" in raw[:8000]:
-        raise ToolError(f"{path} semble binaire ({len(raw)} octets) : lecture refusée.")
-    lines = _decode(raw)[0].splitlines()
     offset = _int_arg(args, "offset", 1, 1, 10**9)
     limit = _int_arg(args, "limit", READ_DEFAULT_LIMIT, 1, 10**9)
-    window = lines[offset - 1 : offset - 1 + limit]
+    size = path.stat().st_size
+    with path.open("rb") as fh:
+        start = fh.read(8000)
+    if b"\x00" in start:
+        raise ToolError(f"{path} semble binaire ({size} octets) : lecture refusée.")
+    if size > STREAM_READ_BYTES:
+        # Gros fichier (journal de plusieurs Go) : lecture en flux, seule la fenêtre reste en mémoire.
+        window, total = [], 0
+        with path.open("r", encoding="utf-8", errors="replace", newline=None) as fh:
+            for total, line in enumerate(fh, start=1):  # noqa: B007
+                if offset <= total < offset + limit:
+                    window.append(line.rstrip("\n"))
+        lines_count = total
+    else:
+        lines = _decode(path.read_bytes())[0].splitlines()
+        window = lines[offset - 1 : offset - 1 + limit]
+        lines_count = len(lines)
     body = "\n".join(
         f"{i:>6}\t{ln if len(ln) <= MAX_LINE_CHARS else ln[:MAX_LINE_CHARS] + f'… [ligne tronquée : {len(ln) - MAX_LINE_CHARS} caractères de plus]'}"
         for i, ln in enumerate(window, start=offset)
     )
     end = offset - 1 + len(window)
-    if end < len(lines):
-        body += f"\n\n[Fichier tronqué : {len(lines)} lignes au total. Poursuivre avec offset={end + 1}]"
-    if not body and lines:
-        body = f"(aucune ligne à partir de la ligne {offset} : le fichier compte {_lines(len(lines))})"
+    if end < lines_count:
+        body += f"\n\n[Fichier tronqué : {lines_count} lignes au total. Poursuivre avec offset={end + 1}]"
+    if not body and lines_count:
+        body = f"(aucune ligne à partir de la ligne {offset} : le fichier compte {_lines(lines_count)})"
     ctx.read_files.add(str(path))
     _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     return ToolResult(
-        body or "(fichier vide)", title=_rel(ctx, path), metadata={"lines": len(window), "total": len(lines)}
+        body or "(fichier vide)", title=_rel(ctx, path), metadata={"lines": len(window), "total": lines_count}
     )
 
 

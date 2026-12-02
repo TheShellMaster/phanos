@@ -114,9 +114,37 @@ class Snapshots:
                     f.write("\n".join(new) + "\n")
         return True
 
+    def _missing_objects(self, tree: str) -> int:
+        """Nombre d'objets de `tree` absents du dépôt (élagués par `git gc` : ils ne sont référencés
+        par aucun commit). Un arbre incomplet ne doit jamais être restauré à moitié."""
+        listing = self._git("ls-tree", "-r", "-z", tree)
+        oids = [entry.split()[2] for entry in listing.split("\0") if entry.strip() and len(entry.split()) >= 3]
+        if not oids:
+            return 0
+        r = subprocess.run(
+            ["git", f"--git-dir={self.gitdir}", "cat-file", "--batch-check"],
+            input="\n".join(oids) + "\n",
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return sum(1 for line in r.stdout.splitlines() if line.endswith(" missing"))
+
     def restore(self, tree: str) -> list[str]:
         """Remet le dossier dans l'état `tree`. Renvoie la liste des fichiers changés."""
+        try:
+            return self._restore(tree)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Restauration interrompue : dossier trop volumineux (délai dépassé).") from exc
+
+    def _restore(self, tree: str) -> list[str]:
         self._init()
+        # Vérification complète avant de toucher au moindre fichier.
+        if self._git("cat-file", "-t", tree, check=False) != "tree" or self._missing_objects(tree):
+            raise RuntimeError(
+                "Instantané expiré ou incomplet : les fichiers ne peuvent pas être restaurés. Aucun fichier modifié."
+            )
         self._git("add", "-A", ".", check=False)
         changed = self._git("diff", "--cached", "--name-status", "--no-renames", tree).splitlines()
         files: list[str] = []
