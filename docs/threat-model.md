@@ -55,9 +55,9 @@ modified. It does not show that the code is correct. A passing result can be obt
 - **changing unprotected files**. Protected files are test files recognised by name or directory,
   a short list of configuration files (such as `conftest.py`, `pyproject.toml`, `package.json`,
   `Makefile`), files named in the command and `--protect` matches. Other runner configuration,
-  helper scripts and tests inside source files are not. Apart from files named in the command,
-  gitignored files and files under hidden or build/dependency directories are not scanned, even
-  with `--protect`.
+  helper scripts and tests inside source files are not. Apart from files named in the command and
+  `--protect` matches, gitignored files and files under hidden or build/dependency directories are
+  not scanned.
 
 A command that fails for an unrelated reason (a missing module, for instance) still counts as the
 initial failure. A flaky command can pass by chance. Files are compared only after the run, so a
