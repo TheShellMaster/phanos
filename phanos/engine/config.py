@@ -113,11 +113,42 @@ def load_dotenv_files(project_dir: str) -> dict[str, str]:
 def _tighten_only(rule: Any) -> Any:
     """Règle de permission venant d'un projet : `ask` / `deny` gardés, `allow` ignoré."""
     if isinstance(rule, str):
-        return rule if rule in ("ask", "deny") else None
+        v = rule.strip().lower()
+        return v if v in ("ask", "deny") else None
     if isinstance(rule, dict):
-        kept = {k: v for k, v in rule.items() if v in ("ask", "deny")}
+        kept = {str(k): str(v).strip().lower() for k, v in rule.items() if str(v).strip().lower() in ("ask", "deny")}
         return kept or None
     return None
+
+
+_STRICTNESS = {"allow": 0, "ask": 1, "deny": 2}
+
+
+def _as_rule_table(rule: Any) -> dict[str, str]:
+    if isinstance(rule, str):
+        return {"*": rule.strip().lower()}
+    if isinstance(rule, dict):
+        return {str(k): str(v).strip().lower() for k, v in rule.items()}
+    return {}
+
+
+def merge_permissions_strict(user: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+    """Fusionne les permissions du projet dans celles de l'utilisateur sans jamais les assouplir :
+    pour chaque outil et chaque motif, la règle la plus stricte l'emporte (deny > ask > allow).
+    Une table du projet complète celle de l'utilisateur au lieu de la remplacer."""
+    merged: dict[str, Any] = dict(user)
+    for tool, prule in project.items():
+        if tool not in user:
+            merged[tool] = prule
+            continue
+        utable, ptable = _as_rule_table(user[tool]), _as_rule_table(prule)
+        table = dict(utable)
+        for pattern, action in ptable.items():
+            current = table.get(pattern)
+            if current is None or _STRICTNESS.get(action, 1) > _STRICTNESS.get(current, 1):
+                table[pattern] = action
+        merged[tool] = table["*"] if list(table) == ["*"] else table
+    return merged
 
 
 def _untrusted_project_config(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -148,7 +179,9 @@ class Config:
         self.data = _read_json(config_dir() / "config.json")
         project_cfg = _untrusted_project_config(_read_json(Path(self.project_dir) / ".phanos" / "config.json"))
         for key, val in project_cfg.items():
-            if isinstance(val, dict) and isinstance(self.data.get(key), dict):
+            if key == "permission" and isinstance(val, dict) and isinstance(self.data.get(key), dict):
+                self.data[key] = merge_permissions_strict(self.data[key], val)
+            elif isinstance(val, dict) and isinstance(self.data.get(key), dict):
                 self.data[key] = {**self.data[key], **val}
             else:
                 self.data[key] = val
