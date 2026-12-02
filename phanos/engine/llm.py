@@ -253,6 +253,10 @@ class ProviderRegistry:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        no_images: set[tuple[str, str]] = self.__dict__.setdefault("_no_images", set())
+        if (provider_id, model_id) in no_images and _has_images(messages):
+            body["messages"] = _strip_images(messages)
+            yield ("notice", NO_VISION_NOTICE)
         no_tools: set[tuple[str, str]] = self.__dict__.setdefault("_no_tools", set())
         if tools and (provider_id, model_id) not in no_tools:
             body["tools"] = tools
@@ -278,6 +282,14 @@ class ProviderRegistry:
                                 no_tools.add((provider_id, model_id))
                                 body.pop("tools")
                                 body.pop("tool_choice", None)
+                                continue
+                            if resp.status_code in (400, 404, 415, 422) and _has_images(body["messages"]):
+                                # Modèle sans vision : les messages d'erreur varient (« content must be a
+                                # string », « image input not supported »…). On renvoie la demande sans les
+                                # images ; une erreur d'une autre nature réapparaîtra telle quelle.
+                                no_images.add((provider_id, model_id))
+                                body["messages"] = _strip_images(body["messages"])
+                                yield ("notice", NO_VISION_NOTICE)
                                 continue
                             if resp.status_code == 400 and "stream_options" in body:
                                 body.pop("stream_options")
@@ -348,6 +360,33 @@ class ProviderRegistry:
 
 
 MAX_ATTEMPTS = 5
+NO_VISION_NOTICE = (
+    "Ce modèle ne lit pas les images : elles n'ont pas été transmises (choisissez un modèle avec vision)."
+)
+
+
+def _has_images(messages: list[dict[str, Any]]) -> bool:
+    return any(
+        isinstance(m.get("content"), list)
+        and any(p.get("type") == "image_url" for p in m["content"] if isinstance(p, dict))
+        for m in messages
+    )
+
+
+def _strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            texts = [str(p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") == "text"]
+            dropped = sum(1 for p in content if isinstance(p, dict) and p.get("type") == "image_url")
+            note = f"\n\n[{dropped} image(s) non transmise(s) : le modèle ne lit pas les images]" if dropped else ""
+            out.append({**m, "content": "\n".join(texts) + note})
+        else:
+            out.append(m)
+    return out
+
+
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 
 

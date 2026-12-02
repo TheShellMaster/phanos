@@ -79,6 +79,25 @@ MCP_RESOURCE_TOOLS: dict[str, dict[str, Any]] = {
     },
 }
 
+# Images jointes par l'utilisateur (`@capture.png`) : marqueur dans le texte, contenu lu au moment
+# de l'envoi au modèle (les sessions restent légères et lisibles).
+IMAGE_MARKER = re.compile(r'<image chemin="([^"]+)"\s*/>')
+IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGES = 8  # images les plus récentes renvoyées au modèle
+
+
+def visible_user_text(content: str) -> str:
+    """Ce que l'utilisateur a tapé, sans pièces jointes, images ni contexte ajouté par un hook."""
+    return re.split(r"\n\n<(?:fichier|dossier|image) chemin=|\n\n<contexte-hook>", content, maxsplit=1)[0]
+
+
 # Message renvoyé au modèle par un hook (Stop, SubagentStop) : ce n'est pas un tour de l'utilisateur.
 HOOK_FEEDBACK_PREFIX = "[Retour de hook] "
 MAX_HOOK_CONTINUATIONS = 8
@@ -639,7 +658,7 @@ class PhanosEngine:
         for rel in re.findall(r'<fichier chemin="([^"]+)">', text):
             session.read_files.add(str((Path(self.project_dir) / rel).resolve()))
         if session.title == "Nouvelle session":
-            visible = re.split(r"\n\n<(?:fichier|dossier) chemin=", text, maxsplit=1)[0]
+            visible = visible_user_text(text)
             session.title = " ".join(visible.split())[:60] or "Nouvelle session"
         try:
             agent = self.agents().get(session.agent, AGENTS["build"])
@@ -742,7 +761,7 @@ class PhanosEngine:
             async for kind, value in self.registry.stream_chat(
                 provider_id,
                 model_id,
-                [{"role": "system", "content": system}, *messages],
+                [{"role": "system", "content": system}, *self._with_images(messages)],
                 tools=None if final_step else tools,
                 temperature=agent.temperature,
             ):
@@ -782,6 +801,9 @@ class PhanosEngine:
                         )
                 elif kind == "tool_call":
                     calls.append(value)
+                elif kind == "notice":
+                    if emit:
+                        self.publish("session.notice", {"sessionID": sid, "message": str(value)})
                 elif kind == "usage":
                     # certains providers renvoient l'usage plusieurs fois : on garde le dernier
                     step_usage = value
@@ -891,6 +913,46 @@ class PhanosEngine:
         except McpError as exc:
             raise ToolError(f"MCP {server_name} : {exc}") from exc
         return ToolResult(text[:30_000], title=f"{server_name} · {uri}")
+
+    def _with_images(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Remplace les marqueurs d'image des messages de l'utilisateur par des images (format OpenAI).
+
+        Seuls les marqueurs écrits hors des fichiers joints comptent : un fichier joint ne doit pas
+        pouvoir faire envoyer une image arbitraire du disque."""
+        import base64
+
+        out: list[dict[str, Any]] = []
+        budget = MAX_IMAGES
+        for m in reversed(messages):
+            content = m.get("content")
+            if (
+                m.get("role") != "user"
+                or not isinstance(content, str)
+                or "<image chemin=" not in content
+                or budget <= 0
+            ):
+                out.append(m)
+                continue
+            visible = re.sub(r"(?s)<fichier chemin=.*?</fichier>", "", content)
+            parts: list[dict[str, Any]] = [{"type": "text", "text": content}]
+            for ref in IMAGE_MARKER.findall(visible):
+                if budget <= 0:
+                    break
+                path = Path(ref) if Path(ref).is_absolute() else Path(self.project_dir) / ref
+                mime = IMAGE_TYPES.get(path.suffix.lower())
+                try:
+                    data = path.read_bytes() if mime and path.stat().st_size <= MAX_IMAGE_BYTES else b""
+                except OSError:
+                    data = b""
+                if not data:
+                    continue
+                parts.append(
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
+                )
+                budget -= 1
+            out.append({**m, "content": parts} if len(parts) > 1 else m)
+        out.reverse()
+        return out
 
     def _part(self, sid: str, msg_id: str, part: dict[str, Any]) -> None:
         self.publish(

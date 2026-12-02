@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from textual.widgets import Input, Static
 
 from phanos.core.providers import ModelEntry, ProviderCatalog
 from phanos.engine import PhanosEngine
+from phanos.engine.engine import HOOK_FEEDBACK_PREFIX, visible_user_text
 from phanos.engine.prompt import SUMMARY_PREFIX
 from phanos.ui.modals import ActionMenuModal, ModelSelectModal, PermissionModal, ProviderManagerModal, SessionListModal
 from phanos.ui.widgets.claude_tools.star_spinner import ClaudeStarSpinner
@@ -546,8 +548,30 @@ class PhanosApp(App[None]):
         await self.submit_user_prompt(self._expand_mentions(raw))
 
     def _expand_mentions(self, text: str) -> str:
-        """Joint le contenu des fichiers cités avec @chemin à la demande."""
+        """Joint le contenu des fichiers cités avec @chemin à la demande.
+
+        Une image (`@capture.png`, ou un chemin d'image absolu collé ou glissé dans le terminal)
+        devient un marqueur transmis comme image aux modèles qui ont la vision. Un autre fichier
+        binaire n'est pas joint (il n'apporterait que du bruit au modèle)."""
+        from phanos.engine.engine import IMAGE_TYPES, MAX_IMAGE_BYTES
+
         attached: list[str] = []
+        images = 0
+
+        def add_image(path: Path, shown: str) -> None:
+            nonlocal images
+            try:
+                size = path.stat().st_size
+            except OSError:
+                return
+            if size > MAX_IMAGE_BYTES:
+                self._append_system_notice(
+                    f"Image trop lourde ({size // 1024} Ko, maximum 5 Mo) : {shown}", is_error=True
+                )
+                return
+            attached.append(f'<image chemin="{shown}"/>')
+            images += 1
+
         for word in text.split():
             if not word.startswith("@") or len(word) < 2:
                 continue
@@ -558,14 +582,30 @@ class PhanosApp(App[None]):
             if path.is_dir():
                 listing = "\n".join(sorted(p.name + ("/" if p.is_dir() else "") for p in path.iterdir()))
                 attached.append(f'<dossier chemin="{rel}">\n{listing}\n</dossier>')
+            elif path.suffix.lower() in IMAGE_TYPES:
+                add_image(path, str(rel))
             else:
                 try:
+                    with path.open("rb") as fh:
+                        head = fh.read(8000)
+                    if b"\x00" in head:
+                        attached.append(f"(fichier binaire non joint : {rel})")
+                        continue
                     body = path.read_text(errors="replace")[:60_000]
                 except OSError:
                     continue
                 attached.append(f'<fichier chemin="{rel}">\n{body}\n</fichier>')
+        # Chemins d'image absolus (glisser-déposer, collage) : '/chemin/avec espaces.png' ou /chemin/img.png
+        exts = "|".join(e.lstrip(".") for e in IMAGE_TYPES)
+        pattern = rf"'(/[^']+\.(?:{exts}))'|(?<![@\w])((?:/|~/)\S+\.(?:{exts}))\b"
+        for quoted, bare in re.findall(pattern, text, flags=re.I):
+            raw = quoted or bare
+            path = Path(raw).expanduser()
+            if path.is_file() and f'<image chemin="{path}"/>' not in attached:
+                add_image(path, str(path))
         if attached:
-            self._append_system_notice(f"{len(attached)} élément(s) joint(s)")
+            label = f"{len(attached)} élément(s) joint(s)" + (f" dont {images} image(s)" if images else "")
+            self._append_system_notice(label)
             return text + "\n\n" + "\n\n".join(attached)
         return text
 
@@ -1093,7 +1133,12 @@ class PhanosApp(App[None]):
                 if content.startswith(SUMMARY_PREFIX):
                     self._append_system_notice("⟲ Historique compacté (résumé)")
                     continue
-                shown = content.split("\n\n<fichier ", 1)[0].split("\n\n<dossier ", 1)[0]
+                if content.startswith(HOOK_FEEDBACK_PREFIX):
+                    # Retour d'un hook Stop : pas un tour de l'utilisateur (la numérotation doit
+                    # rester celle du moteur, sinon « revenir à ce point » viserait le mauvais tour).
+                    self._append_system_notice("Hook : " + content[len(HOOK_FEEDBACK_PREFIX) :].strip())
+                    continue
+                shown = visible_user_text(content)
                 scroll.mount(UserMessage(shown, turn))
                 turn += 1
             elif role == "assistant":
