@@ -113,3 +113,23 @@ def test_sse_client_disconnect_frees_subscriber(isolated_dirs):
         server.close()
 
     asyncio.run(main())
+
+
+def test_serve_always_requires_a_token(isolated_dirs, monkeypatch, capsys):
+    from phanos import server as module
+
+    monkeypatch.delenv("PHANOS_SERVER_TOKEN", raising=False)
+    seen = {}
+
+    async def nothing(self, *a):
+        return None
+
+    async def fake_start(handle, host, port):
+        seen["app"] = handle.__self__
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module.ProviderCatalog, "refresh", nothing)
+    monkeypatch.setattr(module.asyncio, "start_server", fake_start)
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(module.serve(str(isolated_dirs), "127.0.0.1", 0, None))
+    assert len(seen["app"].token) >= 24

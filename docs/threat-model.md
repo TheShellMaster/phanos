@@ -89,11 +89,11 @@ model discovery, update checks, and whatever commands and hooks do.
 
 ## Local API (`phanos serve`)
 
-Without a token, any local process or user able to reach the port can drive the agent, **including
-approving its permission requests**. Use `--token` on shared machines. A token passed on the command
-line may be visible in the process list; `PHANOS_SERVER_TOKEN` avoids that. The server has no TLS:
-do not expose it to an untrusted network. Requests with an `Origin` header are refused, and without
-a token only local `Host` values are accepted.
+A token is always required; without `--token` or `PHANOS_SERVER_TOKEN` a random one is printed at
+startup. Anyone holding it can drive the agent, **including approving its permission requests**. A token
+passed on the command line may be visible in the process list, and an exported variable is inherited by
+commands the agent runs. The server has no TLS: do not expose it to an untrusted network. Requests with
+an `Origin` header are refused.
 
 ## Undo is not a safety net
 

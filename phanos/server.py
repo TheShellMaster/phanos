@@ -1,8 +1,8 @@
 """`phanos serve` : API HTTP locale (JSON + SSE) au-dessus du moteur embarqué.
 
 Permet de piloter Phanos depuis un éditeur, un script ou une autre interface. Aucune dépendance
-supplémentaire : serveur HTTP/1.1 minimal sur asyncio. Écoute sur 127.0.0.1 par défaut ; un jeton
-(``--token`` ou ``PHANOS_SERVER_TOKEN``) est exigé dès qu'on écoute sur une autre interface.
+supplémentaire : serveur HTTP/1.1 minimal sur asyncio. Écoute sur 127.0.0.1 par défaut. Un jeton est
+toujours exigé : ``--token``, ``PHANOS_SERVER_TOKEN``, sinon un jeton tiré au démarrage.
 
 Routes :
   GET    /health                         état et version
@@ -24,6 +24,7 @@ import asyncio
 import hmac
 import json
 import os
+import secrets
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -219,11 +220,16 @@ async def serve(project_dir: str, host: str, port: int, token: str | None) -> No
     token = token or os.environ.get("PHANOS_SERVER_TOKEN") or None
     if host not in ("127.0.0.1", "localhost", "::1") and not token:
         raise SystemExit("Refusé : écouter hors de la machine locale exige un jeton (--token ou PHANOS_SERVER_TOKEN).")
+    # Sans jeton, tout programme local (dont une commande lancée par l'agent) pourrait approuver
+    # les permissions. Le jeton tiré ici n'est écrit nulle part, seulement affiché.
+    generated = None if token else secrets.token_urlsafe(24)
+    token = token or generated
     app = PhanosServer(project_dir, token)
     await app.engine.ensure_server()
     await app.catalog.refresh(app.engine)
     server = await asyncio.start_server(app.handle, host, port)
     print(f"Phanos {__version__} — API sur http://{host}:{port}  (projet {app.engine.project_dir})")
-    print("   Jeton requis." if token else "   Accès local sans jeton. Ctrl+C pour arrêter.")
+    print(f"   Jeton de cette session : {generated}" if generated else "   Jeton requis.")
+    print("   En-tête : Authorization: Bearer <jeton>. Ctrl+C pour arrêter.", flush=True)
     async with server:
         await server.serve_forever()

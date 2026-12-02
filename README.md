@@ -221,14 +221,16 @@ state and `/mcp restart` restarts them. Tools are named `<server>_<tool>`, promp
 
 ## Local API
 
-`phanos serve` exposes the engine over HTTP (JSON and SSE) on `127.0.0.1:4317`. Listening elsewhere
-requires a token (`--token` or `PHANOS_SERVER_TOKEN`, sent as `Authorization: Bearer ...`).
+`phanos serve` exposes the engine over HTTP (JSON and SSE) on `127.0.0.1:4317`. A token is always
+required, sent as `Authorization: Bearer ...`: `--token`, `PHANOS_SERVER_TOKEN`, or a random one
+printed at startup. Listening on another interface requires a token you chose.
 
 ```sh
+export PHANOS_SERVER_TOKEN="$(openssl rand -hex 24)"
 phanos serve &
-curl -s -XPOST localhost:4317/sessions -d '{"title":"api"}'
-curl -s -XPOST localhost:4317/sessions/<id>/prompt -d '{"text":"explain this repository"}'
-curl -N localhost:4317/events
+curl -s -H "Authorization: Bearer $PHANOS_SERVER_TOKEN" -XPOST localhost:4317/sessions -d '{"title":"api"}'
+curl -s -H "Authorization: Bearer $PHANOS_SERVER_TOKEN" -XPOST localhost:4317/sessions/<id>/prompt -d '{"text":"explain this repository"}'
+curl -N -H "Authorization: Bearer $PHANOS_SERVER_TOKEN" localhost:4317/events
 ```
 
 Routes: `GET /health`, `GET /models`, `GET|POST /sessions`, `GET|DELETE /sessions/{id}`,

@@ -8,6 +8,8 @@
 - Noms d'outils inventés ramenés au bon outil sans élargir les permissions ; échec identique non rejoué ; arrêt après
   des échecs répétés ; limites de débit annoncées. Banc `bench/run.py` : aucun gain mesurable démontré à ce jour.
 - Sécurité : `upgrade` n'installe plus depuis PyPI (nom non publié, usurpable).
+- Sécurité, changement de comportement : `phanos serve` exige toujours un jeton (affiché au démarrage s'il
+  n'est pas fourni).
 - Documentation en anglais, `README.fr.md`, `SECURITY.md`, `CONTRIBUTING.md`, modèle de menace.
 
 ### Ajouté

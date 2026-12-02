@@ -235,14 +235,16 @@ Phanos vérifie au plus une fois par jour si une mise à jour existe et l'indiqu
 ## API locale
 
 `phanos serve` expose le moteur en HTTP (JSON et flux SSE) pour piloter Phanos depuis un éditeur ou
-un script. Il écoute sur `127.0.0.1:4317` ; écouter ailleurs exige un jeton (`--token` ou
-`PHANOS_SERVER_TOKEN`, envoyé en `Authorization: Bearer …`).
+un script. Il écoute sur `127.0.0.1:4317` ; Un jeton est toujours exigé (`Authorization: Bearer …`) :
+`--token`, `PHANOS_SERVER_TOKEN`, ou un jeton tiré et affiché au démarrage. Écouter sur une autre
+interface exige un jeton choisi par vous.
 
 ```sh
+export PHANOS_SERVER_TOKEN="$(openssl rand -hex 24)"
 phanos serve &
-curl -s -XPOST localhost:4317/sessions -d '{"title":"api"}'
-curl -s -XPOST localhost:4317/sessions/<id>/prompt -d '{"text":"explique ce dépôt"}'
-curl -N localhost:4317/events
+curl -s -H "Authorization: Bearer $PHANOS_SERVER_TOKEN" -XPOST localhost:4317/sessions -d '{"title":"api"}'
+curl -s -H "Authorization: Bearer $PHANOS_SERVER_TOKEN" -XPOST localhost:4317/sessions/<id>/prompt -d '{"text":"explique ce dépôt"}'
+curl -N -H "Authorization: Bearer $PHANOS_SERVER_TOKEN" localhost:4317/events
 ```
 
 Routes : `GET /health`, `GET /models`, `GET|POST /sessions`, `GET|DELETE /sessions/{id}`,
