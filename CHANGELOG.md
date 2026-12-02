@@ -3,6 +3,16 @@
 ## Non publié
 
 ### Ajouté
+- Images jointes : `@capture.png` ou image glissée dans le terminal, transmise aux modèles avec vision ;
+  repli automatique en texte (avec avis) pour les autres.
+- Outil `websearch` : Brave Search ou Tavily avec clé, DuckDuckGo sans clé ; accord demandé par défaut.
+- Hooks complets : événements `SubagentStop`, `Notification`, `PreCompact`, `SessionStart`, `SessionEnd`,
+  sortie JSON (`continue`, `systemMessage`, `decision`, `hookSpecificOutput`), relance par un hook `Stop`,
+  exécution en parallèle.
+- MCP : prompts (commandes `/serveur:prompt`) et ressources (`list_mcp_resources`, `read_mcp_resource`).
+- `phanos -p` : sortie standard limitée à la réponse finale, `--output-format text|json|stream-json`,
+  `--agent`, `--max-turns`, entrée standard ajoutée à l'invite.
+- Agents : champ `model` (fournisseur/modèle), champ `disable`, `tools` au format opencode et `Bash(...)`.
 - Agents personnalisés : fichiers Markdown de `.phanos/agents/`, `.claude/agents/`, `.opencode/agent/`
   ou `~/.config/phanos/agents/` (en-tête `description`, `mode`, `tools`, `max_steps`, `temperature` ;
   formats de `tools` en ligne, liste YAML ou dict opencode). Un sous-agent sans outil d'écriture est en
@@ -21,7 +31,21 @@
 - `/usage`, `/cost`, `/context`, `/permissions`, `/config`, `/review`, `/memory`, `/doctor`.
 - Interface sans emojis : symboles monochromes uniquement.
 
+### Sécurité
+- Commandes jugées en lecture seule à tort et exécutées sans accord : `sed e`, `uniq` à deux opérandes,
+  `file -C`, `sort --compress-program`, `git branch -D` groupé, `ps e`.
+- `.phanos/config.json` d'un projet ne peut plus assouplir les permissions de l'utilisateur (la règle la
+  plus stricte l'emporte, motif par motif).
+- Un `.env` versionné dans le dépôt n'est plus lu pour les clés d'API.
+- L'empreinte d'approbation d'un serveur MCP couvre tout sa définition (environnement, en-têtes).
+
 ### Corrigé
+- `/undo` sur un instantané élagué supprimait les fichiers récents avant d'échouer : intégrité vérifiée d'abord.
+- Éditions parallèles d'un même fichier : plus de modification perdue ; refus si le fichier change
+  pendant la demande d'accord.
+- Compaction : `/undo` ne défait plus le travail des tours résumés ; une demande unique n'est plus perdue.
+- `bash` annulé : plus de processus orphelins. `read` sur un très gros fichier : lecture en flux.
+- `/memory` et F4 ne plantent plus quand l'éditeur externe ne peut pas être lancé.
 - Les fichiers joints avec `@` comptent comme lus : l'agent peut les modifier directement.
 - Titre de session sans le contenu des pièces jointes ; chemins affichés relatifs au projet.
 - `phanos -p` : erreurs lisibles, code de retour non nul, aide si aucun provider ; `-c` et `-s` reprennent la session.

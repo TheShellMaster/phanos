@@ -50,12 +50,17 @@ cat erreur.log | phanos -p                   # invite lue sur l'entrée standard
 phanos -y -p "corrige le test qui échoue"   # tout autoriser (dossiers de confiance)
 ```
 
+La sortie standard ne contient que la réponse finale ; la progression va sur la sortie d'erreur.
+Options : `--output-format text|json|stream-json` (JSON : résultat, session, coût ; stream-json : un
+événement par ligne), `--agent nom`, `--max-turns n`.
+
 Code de retour : `0` succès, `1` erreur ou action refusée, `2` aucun provider configuré.
 
 | Saisie | Effet |
 |---|---|
 | texte libre | demande à l'agent |
 | `@chemin` | joint un fichier ou un dossier (complétion avec →) |
+| `@image.png` ou image glissée | transmise aux modèles avec vision (5 Mo maximum) |
 | `!commande` | exécute une commande shell et l'ajoute au contexte |
 | `/commande` | commande interne (complétion avec →), `/help` pour la liste |
 
@@ -119,6 +124,7 @@ mode: subagent            # primary | subagent | all (subagent par défaut)
 tools: read, grep, glob   # ou liste YAML, ou dict opencode (read: true)
 max_steps: 20
 temperature: 0.2
+model: groq/llama-3.3-70b-versatile   # facultatif : fournisseur/modèle
 ---
 Vous êtes un relecteur exigeant…
 ```
@@ -144,9 +150,17 @@ la clé `hooks` de `~/.config/phanos/config.json` uniquement (un dépôt cloné 
 }
 ```
 
+Événements : `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `Notification`,
+`PreCompact` (`manual`/`auto`), `SessionStart` (`startup`/`resume`), `SessionEnd`. Les hooks d'un même
+événement s'exécutent en parallèle.
+
 La commande reçoit un objet JSON sur l'entrée standard (`hook_event_name`, `cwd`, `session_id`,
-`tool_name`, `tool_input`, `tool_response`, `prompt` selon l'événement). Un code de sortie 2 bloque
-l'action et transmet la sortie d'erreur au modèle ; tout autre code est informatif.
+`tool_name`, `tool_input`, `tool_response`, `prompt`… selon l'événement) et les variables
+`PHANOS_PROJECT_DIR` / `CLAUDE_PROJECT_DIR`. Un code de sortie 2 bloque l'action et transmet la sortie
+d'erreur au modèle ; un autre code non nul est signalé à l'utilisateur. Une sortie JSON est comprise :
+`continue: false`, `systemMessage`, `decision: "block"` + `reason`, et `hookSpecificOutput`
+(`permissionDecision` allow/deny/ask pour PreToolUse, `additionalContext`). Un hook `Stop` qui bloque
+relance l'agent avec sa raison (8 relances au plus).
 
 ## Serveurs MCP
 
@@ -164,12 +178,15 @@ Déclarez-les dans `~/.config/phanos/config.json`, au format Claude Code (`mcpSe
 Leurs outils apparaissent sous le nom `<serveur>_<outil>` et demandent l'accord avant chaque usage
 (`"permission": {"mcp": "allow"}` pour ne plus demander). Un `.mcp.json` à la racine du projet est lu aussi,
 mais ses serveurs ne démarrent qu'après `/mcp approve <nom>` : lancer un serveur, c'est exécuter son code.
-`/mcp` affiche l'état de chaque serveur et ses outils, `/mcp restart` les relance.
+`/mcp` affiche l'état de chaque serveur, ses outils, prompts et ressources, `/mcp restart` les relance.
+Les prompts d'un serveur deviennent des commandes `/serveur:prompt` ; l'agent lit ses ressources avec
+`list_mcp_resources` et `read_mcp_resource`.
 
 ## Outils de l'agent
 
 `bash`, `read`, `write`, `edit`, `multiedit` (plusieurs remplacements atomiques), `glob`, `grep`,
-`list`, `todowrite`/`todoread`, `webfetch`, et `task` (sous-agent d'exploration). Les actions
+`list`, `todowrite`/`todoread`, `webfetch`, `websearch` (Brave ou Tavily si `BRAVE_API_KEY` /
+`TAVILY_API_KEY` est défini, DuckDuckGo sinon), et `task` (sous-agent d'exploration). Les actions
 sensibles demandent une autorisation (une fois, toujours, ou refus) ; l'agent **plan** ne peut rien
 modifier.
 
