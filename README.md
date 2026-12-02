@@ -269,3 +269,7 @@ uv venv && uv pip install -e ".[dev]"
 | `phanos/lifecycle.py` | mises à jour, désinstallation, diagnostic |
 
 Limites connues : pas encore de LSP ; les ressources et prompts MCP ne sont pas exposés (outils seuls).
+
+## Licence
+
+MIT, voir [LICENSE](LICENSE). © 2026 TheShellMaster.

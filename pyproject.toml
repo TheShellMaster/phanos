@@ -7,6 +7,8 @@ name = "phanos-cli"
 dynamic = ["version"]
 description = "Agent de développement IA en terminal : moteur agentique maison, sessions, undo des fichiers, API locale et phénix animé."
 authors = [{ name = "TheShellMaster" }]
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["ai", "agent", "cli", "tui", "llm", "coding-assistant"]
 classifiers = [
     "Environment :: Console",
