@@ -261,6 +261,7 @@ class ProviderRegistry:
             body["temperature"] = temperature
 
         calls: dict[int, dict[str, Any]] = {}
+        slot_of: dict[int, int] = {}  # index annoncé -> emplacement réel
         finish = "stop"
         timeout = httpx.Timeout(300.0, connect=15.0)
         async with httpx.AsyncClient(timeout=timeout) as http:
@@ -308,14 +309,26 @@ class ProviderRegistry:
                                 if delta.get("content"):
                                     yield ("text", str(delta["content"]))
                                 for tc in delta.get("tool_calls") or []:
-                                    slot = calls.setdefault(
-                                        int(tc.get("index", 0)), {"id": "", "name": "", "arguments": ""}
-                                    )
+                                    try:
+                                        idx = int(tc.get("index", 0))
+                                    except (TypeError, ValueError):
+                                        idx = 0
+                                    idx = slot_of.get(idx, idx)
+                                    slot = calls.get(idx)
+                                    if slot is not None and tc.get("id") and slot["id"] and tc["id"] != slot["id"]:
+                                        # Nouvel appel envoyé sous le même index (Gemini) : nouvel emplacement.
+                                        new_idx = max(calls) + 1
+                                        slot_of[int(tc.get("index", 0) or 0)] = new_idx
+                                        idx, slot = new_idx, None
+                                    if slot is None:
+                                        slot = calls[idx] = {"id": "", "name": "", "arguments": ""}
                                     if tc.get("id"):
                                         slot["id"] = tc["id"]
                                     fn = tc.get("function") or {}
-                                    if fn.get("name"):
-                                        slot["name"] += fn["name"]
+                                    name = fn.get("name")
+                                    if name and name != slot["name"]:
+                                        # Nom renvoyé entier à chaque fragment chez certains fournisseurs.
+                                        slot["name"] += name
                                     if fn.get("arguments"):
                                         slot["arguments"] += fn["arguments"]
                                 if choice.get("finish_reason"):

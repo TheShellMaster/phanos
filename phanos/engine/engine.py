@@ -985,8 +985,11 @@ class PhanosEngine:
         # 2. Résumé structuré de tout ce qui précède la dernière demande de l'utilisateur.
         last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=0)
         head, tail = messages[:last_user], messages[last_user:]
-        if not head:
-            head, tail = messages[:], []
+        # Une seule demande remplit le contexte (premier tour, sous-agent) : on résume tout,
+        # mais la demande elle-même est conservée telle quelle, sinon le modèle perd sa tâche.
+        single_turn = not head
+        if single_turn:
+            head = messages[:]
         summary = ""
         async for kind, value in self.registry.stream_chat(
             provider_id,
@@ -1001,12 +1004,28 @@ class PhanosEngine:
                 summary += value
         if not summary.strip():
             return
-        messages[:] = [
-            {"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
-            {"role": "assistant", "content": "Compris, je reprends à partir de ce point."},
-            *tail,
-        ]
+        if single_turn:
+            request = messages[last_user] if messages and messages[last_user].get("role") == "user" else None
+            messages[:] = [
+                *([request] if request else []),
+                {
+                    "role": "user",
+                    "content": SUMMARY_PREFIX
+                    + summary.strip()
+                    + "\n\nPoursuivez la tâche en cours à partir de ce point, sans recommencer ce qui est fait.",
+                },
+            ]
+        else:
+            messages[:] = [
+                {"role": "user", "content": SUMMARY_PREFIX + summary.strip()},
+                {"role": "assistant", "content": "Compris, je reprends à partir de ce point."},
+                *tail,
+            ]
         if emit:
+            # Un instantané par tour encore présent : sinon /undo restaurerait l'état d'un tour
+            # résumé (le tout premier) et effacerait tout le travail fait depuis.
+            kept = len(self._user_positions(session))
+            session.snapshots = session.snapshots[-kept:] if kept else []
             self.publish("session.compacted", {"sessionID": session.id})
 
 

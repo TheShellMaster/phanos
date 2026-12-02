@@ -128,7 +128,23 @@ _RISKY_ARGS = re.compile(
     r"|(^|\s)(--pre|--pre-glob|--output|--ext-diff|--textconv)(=|\s|$)"
     r"|^tree\b.*\s-o(\s|$)"
     r"|^sort\b.*\s-\w*o"
+    # file -C compile et écrit un fichier magic.
+    r"|^file\b.*\s-\w*C"
+    # sort --compress-program lance le programme indiqué.
+    r"|^sort\b.*--compress-prog"
+    # Options regroupées : `git branch -vD x` supprime une branche malgré le motif `git branch -v*`.
+    r"|^git\s+branch\b.*(\s-\w*[dDmMcCfu]|\s--(delete|move|copy|force|set-upstream|unset-upstream|edit-desc))"
+    # ps e / ps auxe : affiche l'environnement des processus, donc les clés API.
+    r"|^ps\b.*\s[a-zA-Z]*e[a-zA-Z]*(\s|$)"
 )
+
+
+def _uniq_writes(command: str) -> bool:
+    """`uniq entrée sortie` écrase le second fichier : deux opérandes ou plus = écriture possible."""
+    words = command.split()
+    return bool(words) and words[0] == "uniq" and sum(1 for w in words[1:] if w == "-" or not w.startswith("-")) >= 2
+
+
 _OUTSIDE = re.compile(r"(^|\s)(~|/|\.\./)|(^|\s)\S*\.\.(/|\s|$)")
 
 
@@ -138,7 +154,7 @@ _PATH_HARMLESS = {"df", "free", "ps", "lsblk", "uptime", "systemctl", "ip", "du"
 
 def _is_compound(command: str) -> bool:
     """Commande chaînée, redirigée, destructrice ou visant un chemin hors du projet."""
-    if _SHELL_META.search(command) or _RISKY_ARGS.search(command):
+    if _SHELL_META.search(command) or _RISKY_ARGS.search(command) or _uniq_writes(command):
         return True
     first = command.split(maxsplit=1)[0] if command.strip() else ""
     return first not in _PATH_HARMLESS and bool(_OUTSIDE.search(command))
@@ -185,12 +201,19 @@ def _is_safe_pipeline(command: str) -> bool:
         return False
     # `sort -o` et `sed -i` écrivent un fichier ; `awk -f` exécute un programme lu sur le disque.
     # Un awk/sed dont le programme n'a pas été reconnu inoffensif garde ses guillemets : refusé.
+    # Un awk/sed n'est admis que si son programme a été reconnu inoffensif (remplacé par `P`) :
+    # `sed e` exécute son entrée comme commande, `sed w f` écrit un fichier, même sans guillemets.
     return all(
         _PIPE_FILTERS.match(p)
         and not _RISKY_FILTER_FLAG.search(p)
-        and not (re.match(r"(g|m)?awk\b|sed\b", p) and re.search(r"['\"]", p))
+        and not _RISKY_ARGS.search(p)
+        and not _uniq_writes(p)
+        and not (re.match(r"(g|m)?awk\b|sed\b", p) and not _NEUTRAL_PROGRAM.match(p))
         for p in parts[1:]
     )
+
+
+_NEUTRAL_PROGRAM = re.compile(r"^((g|m)?awk(\s+-F\s*[^\s']+)*|sed(\s+-[nEr])*)\s+P(\s+[^\s'\"]+)*$")
 
 
 _HARMLESS_REDIRECT = re.compile(r"\s+(2>\s*/dev/null|2>&1|>\s*/dev/null)(?=\s|$)")

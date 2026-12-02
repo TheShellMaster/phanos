@@ -61,3 +61,59 @@ async def test_model_without_tools_falls_back_to_plain_chat(tmp_path, monkeypatc
         assert ("text", "bonjour") in out
     # 1er tour : refus puis repli ; 2e tour : plus de tentative avec outils.
     assert ["tools" in b for b in bodies] == [True, False, False]
+
+
+def _sse(*chunks):
+    import json
+
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+
+
+async def _stream_with(tmp_path, monkeypatch, sse_text):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        return httpx.Response(200, text=sse_text, headers={"content-type": "text/event-stream"})
+
+    real = httpx.AsyncClient
+
+    def fake_client(*a, **kw):
+        kw["transport"] = httpx.MockTransport(handler)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(httpx, "AsyncClient", fake_client)
+    engine = PhanosEngine(project_dir=str(tmp_path))
+    await engine.add_custom_openai_provider("loc", "LOC", "http://local.test/v1", "k", ["m"])
+    out = [e async for e in engine.registry.stream_chat("loc", "m", [{"role": "user", "content": "x"}])]
+    return [v for k, v in out if k == "tool_call"]
+
+
+@pytest.mark.asyncio
+async def test_parallel_calls_sharing_an_index_stay_separate(tmp_path, monkeypatch):
+    # Certains fournisseurs (compatibilité OpenAI de Gemini) envoient chaque appel complet avec index 0.
+    def call(cid, name, args):
+        return {
+            "choices": [
+                {"delta": {"tool_calls": [{"index": 0, "id": cid, "function": {"name": name, "arguments": args}}]}}
+            ]
+        }
+
+    calls = await _stream_with(
+        tmp_path, monkeypatch, _sse(call("a", "read", '{"filePath":"x"}'), call("b", "glob", '{"pattern":"*"}'))
+    )
+    assert [(c["id"], c["name"], c["arguments"]) for c in calls] == [
+        ("a", "read", '{"filePath":"x"}'),
+        ("b", "glob", '{"pattern":"*"}'),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_tool_name_repeated_in_every_chunk_is_not_duplicated(tmp_path, monkeypatch):
+    def frag(args, with_id=False):
+        tc = {"index": 0, "function": {"name": "read", "arguments": args}}
+        if with_id:
+            tc["id"] = "c1"
+        return {"choices": [{"delta": {"tool_calls": [tc]}}]}
+
+    calls = await _stream_with(tmp_path, monkeypatch, _sse(frag('{"filePath"', True), frag(':"x"}')))
+    assert [(c["name"], c["arguments"]) for c in calls] == [("read", '{"filePath":"x"}')]

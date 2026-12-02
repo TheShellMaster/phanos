@@ -292,10 +292,37 @@ async def _read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 # fichier changé entre-temps (l'utilisateur a pu l'éditer pendant la session).
 _SEEN_MTIME: dict[str, int] = {}
 
+# Un verrou par fichier : lecture, demande d'accord et écriture forment un tout. Sans lui, deux
+# modifications lancées en parallèle sur le même fichier partaient du même contenu et la
+# seconde écrasait la première.
+_PATH_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _path_lock(path: Path) -> asyncio.Lock:
+    return _PATH_LOCKS.setdefault(str(path), asyncio.Lock())
+
+
+def _mtime(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _unchanged_since(path: Path, before: int | None) -> None:
+    """Refuse d'écrire si le fichier a changé pendant la demande d'accord."""
+    if _mtime(path) != before:
+        raise ToolError(f"{path} a été modifié pendant la demande d'accord. Relisez-le avec `read` puis recommencez.")
+
 
 async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
     await ctx.guard_external(path)
+    async with _path_lock(path):
+        return await _write_locked(path, args, ctx)
+
+
+async def _write_locked(path: Path, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     content = str(args.get("content") if args.get("content") is not None else "")
     if path.is_dir():
         raise ToolError(f"{path} est un dossier : indiquez un chemin de fichier.")
@@ -309,8 +336,10 @@ async def _write(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
             "Relisez-le avec `read` pour ne pas écraser ces changements."
         )
     before, eol = _load_text(path) if existed else ("", "\n")
+    stamp = _mtime(path)
     diff = _unified_diff(_rel(ctx, path), before, content)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
+    _unchanged_since(path, stamp)
     path.parent.mkdir(parents=True, exist_ok=True)
     _save_text(path, content, eol)
     ctx.read_files.add(str(path))
@@ -442,6 +471,11 @@ def _save_text(path: Path, text: str, eol: str = "\n") -> None:
 async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     path = ctx.resolve(str(args.get("filePath") or ""))
     await ctx.guard_external(path)
+    async with _path_lock(path):
+        return await _multiedit_locked(path, args, ctx)
+
+
+async def _multiedit_locked(path: Path, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     edits = _json_arg(args.get("edits")) or []
     if not isinstance(edits, list) or not edits:
         raise ToolError("`edits` doit être une liste non vide de {oldString, newString, replaceAll?}.")
@@ -449,6 +483,7 @@ async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         raise ToolError(f"Fichier introuvable : {path}")
     if str(path) not in ctx.read_files:
         raise ToolError(f"Lisez d'abord {path} avec `read` avant de le modifier.")
+    stamp = _mtime(path)
     content, eol = _load_text(path)
     updated, total = content, 0
     for i, e in enumerate(edits, 1):
@@ -463,6 +498,7 @@ async def _multiedit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         total += n
     diff = _unified_diff(_rel(ctx, path), content, updated)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
+    _unchanged_since(path, stamp)
     _save_text(path, updated, eol)
     _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     return ToolResult(
@@ -487,14 +523,21 @@ async def _edit(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         ctx.read_files.add(str(path))
         return await _write({"filePath": str(path), "content": new}, ctx)
 
+    async with _path_lock(path):
+        return await _edit_locked(path, old, new, replace_all, ctx)
+
+
+async def _edit_locked(path: Path, old: str, new: str, replace_all: bool, ctx: ToolContext) -> ToolResult:
     if not path.is_file():
         raise ToolError(f"Fichier introuvable : {path}")
     if str(path) not in ctx.read_files:
         raise ToolError(f"Lisez d'abord {path} avec `read` avant de le modifier.")
+    stamp = _mtime(path)
     content, eol = _load_text(path)
     updated, n, strategy = _apply_edit(content, old.replace("\r\n", "\n"), new, replace_all)
     diff = _unified_diff(_rel(ctx, path), content, updated)
     await ctx.ask("edit", [_rel(ctx, path)], {"filePath": str(path), "diff": diff})
+    _unchanged_since(path, stamp)
     _save_text(path, updated, eol)
     _SEEN_MTIME[str(path)] = path.stat().st_mtime_ns
     note = "" if strategy == "exacte" else f" (correspondance tolérante : {strategy})"
