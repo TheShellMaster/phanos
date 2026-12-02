@@ -115,3 +115,31 @@ def test_incomplete_snapshot_is_refused_before_touching_files(isolated_dirs):
         snap.restore(tree)
     assert (isolated_dirs / "nouveau.txt").read_text() == "travail précieux"
     assert (isolated_dirs / "a.txt").read_text() == "modifié"
+
+
+def test_large_files_not_restored_are_reported(isolated_dirs, monkeypatch):
+    import shutil
+
+    import pytest
+
+    from phanos.engine import snapshot as S
+
+    if not shutil.which("git"):
+        pytest.skip("git absent")
+    monkeypatch.setattr(S, "MAX_FILE_MB", 0.001)  # ~1 Ko
+    big = "x" * 4000
+    (isolated_dirs / "petit.txt").write_text("a")
+    (isolated_dirs / "gros [1].bin").write_text(big)
+    snap = S.Snapshots(str(isolated_dirs))
+    tree = snap.take()
+    (isolated_dirs / "petit.txt").write_text("b")
+    (isolated_dirs / "gros [1].bin").write_text(big + "modifié")
+    (isolated_dirs / "nouveau-gros.bin").write_text(big)
+    snap.take()  # comme truncate_at_turn : instantané de l'état courant avant la restauration
+    snap.restore(tree)
+    assert (isolated_dirs / "petit.txt").read_text() == "a"
+    assert sorted(snap.unrestored) == ["gros [1].bin", "nouveau-gros.bin"]
+    # Rien de modifié depuis : rien à signaler.
+    tree2 = snap.take()
+    snap.restore(tree2)
+    assert snap.unrestored == []

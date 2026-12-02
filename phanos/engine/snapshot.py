@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -26,6 +27,8 @@ class Snapshots:
         self.gitdir = data_dir() / "snapshots" / key
         self.enabled = shutil.which("git") is not None and self.work not in (Path.home(), Path("/"))
         self.disabled_reason = "" if self.enabled else "git absent, dossier personnel ou racine du système"
+        # Fichiers trop lourds pour être copiés que la dernière restauration n'a pas pu remettre.
+        self.unrestored: list[str] = []
 
     def _git(self, *args: str, check: bool = True) -> str:
         r = subprocess.run(
@@ -62,6 +65,7 @@ class Snapshots:
                 return None
             self._git("add", "-A", ".", check=False)
             tree = self._git("write-tree")
+            self._record_large(tree)
             # Compacte les objets épars ; les instantanés de plus de deux semaines sont élagués.
             self._git("gc", "--auto", "--quiet", check=False)
             return tree
@@ -106,6 +110,8 @@ class Snapshots:
             except OSError:
                 continue
         if large:
+            with (self.gitdir / "large.txt").open("a", encoding="utf-8") as f:
+                f.write("\n".join(names_large(large)) + "\n")
             excl = self.gitdir / "info" / "exclude"
             known = set(excl.read_text(encoding="utf-8").splitlines()) if excl.exists() else set()
             new = [x for x in large if x not in known]
@@ -113,6 +119,37 @@ class Snapshots:
                 with excl.open("a", encoding="utf-8") as f:
                     f.write("\n".join(new) + "\n")
         return True
+
+    def _large_paths(self) -> list[str]:
+        f = self.gitdir / "large.txt"
+        if not f.is_file():
+            return []
+        return sorted({ln for ln in f.read_text(encoding="utf-8", errors="replace").splitlines() if ln})
+
+    def _stat(self, rel: str) -> list[float] | None:
+        try:
+            st = (self.work / rel).stat()
+        except OSError:
+            return None
+        return [st.st_size, st.st_mtime_ns]
+
+    def _record_large(self, tree: str) -> None:
+        """Note l'état des fichiers exclus (trop lourds) : la restauration saura dire s'ils ont changé."""
+        paths = self._large_paths()
+        if not paths:
+            return
+        d = self.gitdir / "large"
+        d.mkdir(exist_ok=True)
+        (d / f"{tree}.json").write_text(json.dumps({p: self._stat(p) for p in paths}), encoding="utf-8")
+
+    def _large_changes(self, tree: str) -> list[str]:
+        """Fichiers lourds non copiés qui diffèrent de leur état au moment de l'instantané."""
+        f = self.gitdir / "large" / f"{tree}.json"
+        try:
+            before = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+        except (OSError, ValueError):
+            before = {}
+        return [p for p in self._large_paths() if before.get(p) != self._stat(p)]
 
     def _missing_objects(self, tree: str) -> int:
         """Nombre d'objets de `tree` absents du dépôt (élagués par `git gc` : ils ne sont référencés
@@ -155,9 +192,21 @@ class Snapshots:
             files.append(path)
             if status == "A":  # créé après l'instantané : on le supprime
                 (self.work / path).unlink(missing_ok=True)
+        self.unrestored = self._large_changes(tree)
         self._git("read-tree", tree)
         self._git("checkout-index", "-a", "-f")
         return files
+
+
+def names_large(escaped: list[str]) -> list[str]:
+    """Chemins relatifs à partir des motifs d'exclusion échappés (`/chemin`)."""
+    out = []
+    for e in escaped:
+        name = e[1:]
+        for a, b in (("\\[", "["), ("\\?", "?"), ("\\*", "*"), ("\\\\", "\\")):
+            name = name.replace(a, b)
+        out.append(name)
+    return out
 
 
 def prune_orphans() -> int:

@@ -1254,6 +1254,12 @@ class PhanosApp(App[None]):
             else " · aucun fichier à restaurer"
         )
         self._append_system_notice(f"↶ Annulé (/redo pour rétablir){detail}")
+        if skipped := redo.get("unrestored"):
+            self._append_system_notice(
+                f"Non restauré(s), plus de 5 Mo donc absents des instantanés : {', '.join(skipped[:5])}"
+                + ("…" if len(skipped) > 5 else ""),
+                is_error=True,
+            )
         return True
 
     async def action_undo(self) -> None:

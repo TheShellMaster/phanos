@@ -411,6 +411,7 @@ class PhanosEngine:
         if restore_files and tree:
             redo["tree"] = self.snap.take()
             redo["files"] = self.snap.restore(tree)
+            redo["unrestored"] = list(self.snap.unrestored)
         removed = s.messages[pos[turn] :]
         del s.messages[pos[turn] :]
         del s.snapshots[turn:]
