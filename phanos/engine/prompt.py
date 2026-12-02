@@ -27,6 +27,7 @@ class AgentSpec:
     max_steps: int = 50
     extra: str = ""
     temperature: float | None = None
+    model: str | None = None  # « fournisseur/modèle » propre à l'agent ; None : celui de la session
 
 
 ALL_TOOLS = (

@@ -307,15 +307,25 @@ class PhanosApp(App[None]):
             yield Static("", id="status-footer")
 
     # --- Menu des commandes / -------------------------------------------------
+    def _mcp_prompts(self) -> dict[str, Any]:
+        """Prompts des serveurs MCP connectés, sous la forme `/serveur:prompt`."""
+        from phanos.engine.mcp import prompt_command
+
+        mcp = getattr(self.client, "mcp", None)
+        return {prompt_command(p): p for p in mcp.prompts()} if mcp is not None else {}
+
     def _all_commands(self) -> list[str]:
         custom = [c for c in sorted(self._custom_commands) if c not in SLASH_COMMANDS]
-        return SLASH_COMMANDS + custom
+        return SLASH_COMMANDS + custom + sorted(self._mcp_prompts())
 
     def _command_help(self, cmd: str) -> str:
         if cmd in SLASH_HELP:
             return SLASH_HELP[cmd]
         custom = self._custom_commands.get(cmd)
-        return f"{custom.description} (personnalisée)" if custom else ""
+        if custom:
+            return f"{custom.description} (personnalisée)"
+        prompt = self._mcp_prompts().get(cmd)
+        return f"{prompt.description or prompt.name} (MCP)" if prompt else ""
 
     def _slash_matches(self) -> list[str]:
         value = self.query_one("#prompt-input", Input).value
@@ -799,6 +809,23 @@ class PhanosApp(App[None]):
         if custom is not None:
             await self.submit_user_prompt(self._expand_mentions(custom.render(arg)))
             return
+        prompt = self._mcp_prompts().get(parts[0])
+        if prompt is not None:
+            from phanos.engine.mcp import McpError, prompt_arguments
+
+            server = self.client.mcp.server(prompt.server)
+            try:
+                if server is None:
+                    raise McpError(f"serveur {prompt.server} déconnecté")
+                text = await server.get_prompt(prompt.name, prompt_arguments(prompt, arg))
+            except McpError as exc:
+                self._append_system_notice(f"Prompt MCP {parts[0]} : {exc}")
+                return
+            if not text.strip():
+                self._append_system_notice(f"Prompt MCP {parts[0]} : le serveur n'a renvoyé aucun texte.")
+                return
+            await self.submit_user_prompt(text)
+            return
 
         if cmd == "/help":
             self._append_system_notice(
@@ -893,6 +920,15 @@ class PhanosApp(App[None]):
                 names = ", ".join(t.remote_name for t in server.tools[:12])
                 more = f" +{len(server.tools) - 12}" if len(server.tools) > 12 else ""
                 lines.append(f"      {names}{more}")
+            elif server.status.startswith("en attente"):
+                # Approuver revient à exécuter ce code : on montre exactement ce qui sera lancé.
+                spec = server.spec
+                target = spec.url or " ".join(spec.command)
+                lines.append(f"      lancera : {target}")
+                if spec.env:
+                    lines.append(f"      variables : {', '.join(sorted(spec.env))}")
+                if spec.headers:
+                    lines.append(f"      en-têtes : {', '.join(sorted(spec.headers))}")
         lines.append("  /mcp restart relance tout · /mcp approve <nom> active un serveur du projet")
         return "\n".join(lines)
 

@@ -27,7 +27,8 @@ def test_tools_formats_and_aliases(isolated_dirs):
     agents = load_agents(isolated_dirs)
     assert agents["inline"].tools == ("read", "grep", "list")  # alias LS -> list
     assert agents["liste"].tools == ("read", "webfetch")  # alias fetch -> webfetch
-    assert agents["dict"].tools == ("read", "edit")  # write: false ignoré
+    # Dict opencode : les outils absents restent actifs, `false` retire (edit retire aussi multiedit).
+    assert agents["dict"].tools == tuple(t for t in ALL_TOOLS if t not in ("write",))
 
 
 def test_no_tools_key_grants_all(isolated_dirs):
@@ -158,3 +159,39 @@ def test_subagent_invoked_via_task(isolated_dirs):
 def test_read_only_policy_denies_edit():
     pol = PermissionPolicy({}, agent="build", read_only=True)
     assert pol.evaluate("edit", "a.txt") == "deny"
+
+
+def test_opencode_deny_map_and_claude_tool_patterns(isolated_dirs):
+    _agent_file(isolated_dirs, ".phanos/agents", "lecteur", "corps", "tools:\n  write: false\n  edit: false")
+    _agent_file(isolated_dirs, ".phanos/agents", "git", "corps", "tools: Read, Bash(git status:*), Grep")
+    _agent_file(isolated_dirs, ".phanos/agents", "off", "corps", "disable: true")
+    agents = load_agents(isolated_dirs)
+    lecteur = agents["lecteur"].tools
+    assert "bash" in lecteur and not {"write", "edit", "multiedit"} & set(lecteur)
+    assert is_read_only(agents["lecteur"])
+    assert agents["git"].tools == ("read", "bash", "grep")
+    assert "off" not in agents
+
+
+def test_agent_model_field(isolated_dirs):
+    _agent_file(isolated_dirs, ".phanos/agents", "rapide", "corps", "mode: primary\nmodel: groq/llama-3.1-8b-instant")
+    _agent_file(isolated_dirs, ".phanos/agents", "alias", "corps", "mode: primary\nmodel: sonnet")
+    agents = load_agents(isolated_dirs)
+    assert agents["rapide"].model == "groq/llama-3.1-8b-instant"
+    assert agents["alias"].model is None  # alias sans fournisseur : modèle de la session
+
+    async def main():
+        eng = PhanosEngine(project_dir=str(isolated_dirs))
+        used = []
+
+        async def stream_chat(provider_id, model_id, messages, *a, **k):
+            used.append((provider_id, model_id))
+            yield ("text", "ok")
+
+        eng.registry.stream_chat = stream_chat
+        s = await eng.create_session()
+        eng.set_agent(s["id"], "rapide")
+        await drive(eng, s["id"], "salut")
+        assert used == [("groq", "llama-3.1-8b-instant")]
+
+    asyncio.run(main())

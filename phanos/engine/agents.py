@@ -10,6 +10,7 @@ Emplacements lus (le premier trouvé l'emporte) :
     tools: read, grep, glob   # ou liste YAML, ou dict opencode `read: true`
     max_steps: 20
     temperature: 0.2
+    model: groq/openai/gpt-oss-120b   # facultatif ; « inherit » ou absent : modèle de la session
     ---
     Vous êtes un relecteur exigeant…
 
@@ -46,8 +47,12 @@ def _tools(header: str) -> tuple[str, ...]:
         return ALL_TOOLS
     inline = m.group(1).strip()
     names: list[str] = []
+    disabled: set[str] = set()
+    mapping = False  # dict opencode : `outil: true|false`, les outils absents restent actifs
     if inline and inline not in ("|", ">"):
-        # `tools: Read, Grep` ou `tools: [read, grep]`
+        # `tools: Read, Grep` ou `tools: [read, grep]`. Claude Code accepte `Bash(git status:*)` :
+        # la restriction entre parenthèses relève des permissions, l'outil reste `bash`.
+        inline = re.sub(r"\([^)]*\)", "", inline)
         names = [t for t in re.split(r"[,\s\[\]]+", inline) if t]
     else:
         # Bloc YAML indenté : `- read` (liste) ou `read: true` (dict opencode).
@@ -58,15 +63,27 @@ def _tools(header: str) -> tuple[str, ...]:
                 break
             item = line.strip()
             if item.startswith("-"):
-                names.append(item[1:].strip().strip("\"'"))
+                names.append(re.sub(r"\([^)]*\)", "", item[1:]).strip().strip("\"'"))
             elif ":" in item:
+                mapping = True
                 k, v = item.split(":", 1)
+                key = k.strip().strip("\"'")
                 if v.strip().lower() in ("true", "yes", "on", "1"):
-                    names.append(k.strip().strip("\"'"))
+                    names.append(key)
+                else:
+                    disabled.add(_TOOL_ALIASES.get(key.lower(), key.lower()))
+
+    def canon(raw: str) -> str:
+        n = raw.lower()
+        return _TOOL_ALIASES.get(n, n)
+
+    if mapping:
+        if "edit" in disabled:
+            disabled.add("multiedit")  # variante d'edit : désactiver edit vaut pour les deux
+        return tuple(t for t in ALL_TOOLS if t not in disabled)
     picked: list[str] = []
     for raw in names:
-        n = raw.lower()
-        n = _TOOL_ALIASES.get(n, n)
+        n = canon(raw)
         if n in ALL_TOOLS and n not in picked:
             picked.append(n)
     return tuple(picked)
@@ -100,7 +117,12 @@ def _parse(path: Path, name: str) -> AgentSpec | None:
     mode = (_scalar(header, "mode") or "subagent").lower()
     if mode not in ("primary", "subagent", "all"):
         mode = "subagent"
+    if (_scalar(header, "disable") or "").lower() in ("true", "yes", "1"):
+        return None  # opencode : agent désactivé
     steps = _number(_scalar(header, "max_steps", "maxSteps", "steps"), int, 1, 500)
+    model = _scalar(header, "model")
+    # Alias Claude Code (sonnet, opus, haiku, inherit) : sans fournisseur, on garde le modèle de la session.
+    model = model if model and "/" in model else None
     temperature = _number(_scalar(header, "temperature"), float, 0.0, 2.0)
     return AgentSpec(
         name=name,
@@ -110,6 +132,7 @@ def _parse(path: Path, name: str) -> AgentSpec | None:
         max_steps=int(steps) if steps is not None else 50,
         extra=body.strip()[:20_000],
         temperature=float(temperature) if temperature is not None else None,
+        model=model,
     )
 
 

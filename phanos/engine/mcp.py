@@ -10,12 +10,15 @@ Formats acceptés pour un serveur :
     {"command": "npx", "args": ["-y", "srv"], "env": {...}}                                      # Claude Code
     {"type": "remote" | "http", "url": "https://…/mcp", "headers": {...}}
 
-Chaque outil est exposé au modèle sous le nom `<serveur>_<outil>`.
+Chaque outil est exposé au modèle sous le nom `<serveur>_<outil>`. Les prompts du serveur deviennent
+des commandes `/<serveur>:<prompt>` ; ses ressources sont lisibles par l'agent (`list_mcp_resources`,
+`read_mcp_resource`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -46,10 +49,13 @@ class ServerSpec:
     url: str = ""
     headers: dict[str, str] = field(default_factory=dict)
     enabled: bool = True
+    definition: str = ""  # définition brute (avant expansion des variables)
 
     @property
     def fingerprint(self) -> str:
-        raw = json.dumps([self.command, self.url, sorted(self.env)], sort_keys=True)
+        # Toute la définition compte : une valeur d'environnement (`NODE_OPTIONS=--require …`) ou
+        # un en-tête ajouté après approbation doit redemander l'accord.
+        raw = self.definition or json.dumps([self.command, self.url, self.env, self.headers], sort_keys=True)
         return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -65,17 +71,23 @@ def _parse_server(name: str, raw: Any, source: str) -> ServerSpec | None:
     env = {str(k): _expand(str(v)) for k, v in (raw.get("environment") or raw.get("env") or {}).items()}
     headers = {str(k): _expand(str(v)) for k, v in (raw.get("headers") or {}).items()}
     enabled = raw.get("enabled", not raw.get("disabled", False)) is not False
+    # `enabled`/`disabled` n'entrent pas dans l'empreinte : (dés)activer ne change pas le code lancé.
+    definition = json.dumps(
+        {k: v for k, v in raw.items() if k not in ("enabled", "disabled")}, sort_keys=True, default=str
+    )
     url = str(raw.get("url") or "")
     cmd = raw.get("command")
     if url and raw.get("type", "http") in ("remote", "http", "streamable-http", "sse"):
-        return ServerSpec(name, source, url=_expand(url), headers=headers, enabled=enabled)
+        return ServerSpec(name, source, url=_expand(url), headers=headers, enabled=enabled, definition=definition)
     if isinstance(cmd, str):
         command = [cmd, *[str(a) for a in raw.get("args") or []]]
     elif isinstance(cmd, list) and cmd:
         command = [str(c) for c in cmd] + [str(a) for a in raw.get("args") or []]
     else:
         return None
-    return ServerSpec(name, source, command=[_expand(c) for c in command], env=env, enabled=enabled)
+    return ServerSpec(
+        name, source, command=[_expand(c) for c in command], env=env, enabled=enabled, definition=definition
+    )
 
 
 def load_specs(user_cfg: dict[str, Any], project_dir: str | Path) -> list[ServerSpec]:
@@ -297,6 +309,52 @@ class HttpTransport(_Transport):
 
 
 @dataclass
+class McpPrompt:
+    server: str
+    name: str
+    description: str
+    arguments: list[dict[str, Any]]
+
+
+@dataclass
+class McpResource:
+    server: str
+    uri: str
+    name: str
+    description: str
+    mime: str
+
+
+def prompt_command(prompt: McpPrompt) -> str:
+    return f"/{prompt.server}:{prompt.name}"
+
+
+def prompt_arguments(prompt: McpPrompt, text: str) -> dict[str, str]:
+    """Arguments positionnels : un mot par argument déclaré, le dernier reçoit le reste du texte."""
+    names = [str(a["name"]) for a in prompt.arguments]
+    words = text.split()
+    values: dict[str, str] = {}
+    for i, name in enumerate(names):
+        if i >= len(words):
+            break
+        values[name] = " ".join(words[i:]) if i == len(names) - 1 else words[i]
+    missing = [str(a["name"]) for a in prompt.arguments if a.get("required") and str(a["name"]) not in values]
+    if missing:
+        usage = " ".join(
+            f"<{n}>" if a.get("required") else f"[{n}]" for n, a in zip(names, prompt.arguments, strict=True)
+        )
+        raise McpError(f"argument manquant : {', '.join(missing)}. Utilisation : {prompt_command(prompt)} {usage}")
+    return values
+
+
+def _check(resp: dict[str, Any]) -> dict[str, Any]:
+    if "error" in resp:
+        err = resp["error"]
+        raise McpError(str(err.get("message", err)) if isinstance(err, dict) else str(err))
+    return resp.get("result") or {}
+
+
+@dataclass
 class McpTool:
     server: str
     name: str  # nom exposé au modèle
@@ -311,7 +369,23 @@ class McpServer:
         self.project_dir = project_dir
         self.status = "arrêté"
         self.tools: list[McpTool] = []
+        self.prompts: list[McpPrompt] = []
+        self.resources: list[McpResource] = []
+        self.capabilities: dict[str, Any] = {}
         self.transport: _Transport | None = None
+
+    async def _list_all(self, method: str, key: str) -> list[dict[str, Any]]:
+        """Liste paginée (`nextCursor`) d'une méthode `*/list`."""
+        assert self.transport is not None
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(100):  # garde-fou contre un serveur qui boucle sur le même curseur
+            result = _check(await self.transport.request(method, {"cursor": cursor} if cursor else {}, START_TIMEOUT))
+            items += [i for i in result.get(key) or [] if isinstance(i, dict)]
+            cursor = result.get("nextCursor")
+            if not cursor:
+                break
+        return items
 
     async def start(self) -> None:
         self.transport = HttpTransport(self.spec) if self.spec.url else StdioTransport(self.spec, self.project_dir)
@@ -326,30 +400,46 @@ class McpServer:
                 },
                 START_TIMEOUT,
             )
-            if "error" in init:
-                raise McpError(str(init["error"].get("message", init["error"])))
+            self.capabilities = _check(init).get("capabilities") or {}
             await self.transport.notify("notifications/initialized", {})
-            self.tools = []
-            cursor: str | None = None
-            while True:
-                resp = await self.transport.request("tools/list", {"cursor": cursor} if cursor else {}, START_TIMEOUT)
-                if "error" in resp:
-                    raise McpError(str(resp["error"].get("message", resp["error"])))
-                result = resp.get("result") or {}
-                for t in result.get("tools") or []:
-                    schema = t.get("inputSchema") or {"type": "object", "properties": {}}
-                    self.tools.append(
-                        McpTool(
-                            server=self.spec.name,
-                            name=tool_name(self.spec.name, str(t["name"])),
-                            remote_name=str(t["name"]),
-                            description=str(t.get("description") or t.get("title") or t["name"])[:1024],
-                            schema=schema,
+            self.tools = [
+                McpTool(
+                    server=self.spec.name,
+                    name=tool_name(self.spec.name, str(t["name"])),
+                    remote_name=str(t["name"]),
+                    description=str(t.get("description") or t.get("title") or t["name"])[:1024],
+                    schema=t.get("inputSchema") or {"type": "object", "properties": {}},
+                )
+                for t in await self._list_all("tools/list", "tools")
+                if t.get("name")
+            ]
+            # Prompts et ressources sont facultatifs : un échec ne rend pas le serveur inutilisable.
+            self.prompts, self.resources = [], []
+            if "prompts" in self.capabilities:
+                with contextlib.suppress(McpError):
+                    self.prompts = [
+                        McpPrompt(
+                            self.spec.name,
+                            str(p["name"]),
+                            str(p.get("description") or p.get("title") or ""),
+                            [a for a in p.get("arguments") or [] if isinstance(a, dict) and a.get("name")],
                         )
-                    )
-                cursor = result.get("nextCursor")
-                if not cursor:
-                    break
+                        for p in await self._list_all("prompts/list", "prompts")
+                        if p.get("name")
+                    ]
+            if "resources" in self.capabilities:
+                with contextlib.suppress(McpError):
+                    self.resources = [
+                        McpResource(
+                            self.spec.name,
+                            str(r["uri"]),
+                            str(r.get("name") or r["uri"]),
+                            str(r.get("description") or ""),
+                            str(r.get("mimeType") or ""),
+                        )
+                        for r in await self._list_all("resources/list", "resources")
+                        if r.get("uri")
+                    ]
             self.status = "connecté"
         except FileNotFoundError:
             self.status = f"échec : commande introuvable ({self.spec.command[0]})"
@@ -358,14 +448,41 @@ class McpServer:
             self.status = f"échec : {exc}"
             await self.close()
 
-    async def call(self, tool: McpTool, args: dict[str, Any]) -> tuple[str, bool]:
+    def _ready(self) -> _Transport:
         if not self.transport or self.status != "connecté":
             raise McpError(f"serveur {self.spec.name} indisponible ({self.status})")
-        resp = await self.transport.request("tools/call", {"name": tool.remote_name, "arguments": args}, CALL_TIMEOUT)
-        if "error" in resp:
-            raise McpError(str(resp["error"].get("message", resp["error"])))
-        result = resp.get("result") or {}
+        return self.transport
+
+    async def call(self, tool: McpTool, args: dict[str, Any]) -> tuple[str, bool]:
+        resp = await self._ready().request("tools/call", {"name": tool.remote_name, "arguments": args}, CALL_TIMEOUT)
+        result = _check(resp)
         return content_to_text(result), bool(result.get("isError"))
+
+    async def get_prompt(self, name: str, arguments: dict[str, str]) -> str:
+        """Texte du prompt rendu par le serveur (messages concaténés)."""
+        result = _check(
+            await self._ready().request("prompts/get", {"name": name, "arguments": arguments}, CALL_TIMEOUT)
+        )
+        parts: list[str] = []
+        for m in result.get("messages") or []:
+            content = m.get("content") if isinstance(m, dict) else None
+            if isinstance(content, dict):
+                parts.append(content_to_text({"content": [content]}))
+            elif isinstance(content, str):
+                parts.append(content)
+        return "\n\n".join(p for p in parts if p and p != "(aucun contenu)")
+
+    async def read_resource(self, uri: str) -> str:
+        result = _check(await self._ready().request("resources/read", {"uri": uri}, CALL_TIMEOUT))
+        parts: list[str] = []
+        for c in result.get("contents") or []:
+            if not isinstance(c, dict):
+                continue
+            if "text" in c:
+                parts.append(str(c["text"]))
+            else:
+                parts.append(f"[contenu binaire {c.get('mimeType', '')} de {c.get('uri', uri)} non affiché]")
+        return "\n".join(parts).strip() or "(ressource vide)"
 
     async def close(self) -> None:
         if self.transport:
@@ -421,6 +538,19 @@ class McpManager:
 
     def tools(self) -> list[McpTool]:
         return [t for s in self.servers.values() if s.status == "connecté" for t in s.tools]
+
+    def connected(self) -> list[McpServer]:
+        return [s for s in self.servers.values() if s.status == "connecté"]
+
+    def prompts(self) -> list[McpPrompt]:
+        return [p for s in self.connected() for p in s.prompts]
+
+    def resources(self) -> list[McpResource]:
+        return [r for s in self.connected() for r in s.resources]
+
+    def server(self, name: str) -> McpServer | None:
+        s = self.servers.get(name)
+        return s if s is not None and s.status == "connecté" else None
 
     def find(self, name: str) -> tuple[McpServer, McpTool] | None:
         for s in self.servers.values():

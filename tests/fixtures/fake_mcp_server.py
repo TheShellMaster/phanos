@@ -1,4 +1,5 @@
-"""Faux serveur MCP stdio minimal pour les tests : outils `add` et `boom`, pagination de tools/list."""
+"""Faux serveur MCP stdio minimal pour les tests : outils `add` et `boom` (tools/list paginé),
+un prompt `revue` et une ressource `memo://notes`."""
 
 import json
 import sys
@@ -22,12 +23,31 @@ for line in sys.stdin:
     if method == "initialize":
         result = {
             "protocolVersion": msg["params"]["protocolVersion"],
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "prompts": {}, "resources": {}},
             "serverInfo": {"name": "fake", "version": "1"},
         }
     elif method == "tools/list":
         page = int((msg.get("params") or {}).get("cursor") or 0)
         result = {"tools": PAGES[page], **({"nextCursor": str(page + 1)} if page + 1 < len(PAGES) else {})}
+    elif method == "prompts/list":
+        result = {
+            "prompts": [
+                {
+                    "name": "revue",
+                    "description": "Relire un fichier",
+                    "arguments": [{"name": "fichier", "required": True}, {"name": "ton"}],
+                }
+            ]
+        }
+    elif method == "prompts/get":
+        a = msg["params"].get("arguments") or {}
+        text = f"Relis {a.get('fichier')} sur un ton {a.get('ton', 'neutre')}."
+        result = {"messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+    elif method == "resources/list":
+        result = {"resources": [{"uri": "memo://notes", "name": "notes", "mimeType": "text/plain"}]}
+    elif method == "resources/read":
+        uri = msg["params"]["uri"]
+        result = {"contents": [{"uri": uri, "mimeType": "text/plain", "text": "contenu des notes"}]}
     elif method == "tools/call":
         name, args = msg["params"]["name"], msg["params"]["arguments"]
         if name == "add":

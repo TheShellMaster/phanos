@@ -30,7 +30,7 @@ from typing import Any
 from phanos import __version__
 from phanos.engine.agents import is_primary, is_read_only, is_subagent, load_agents
 from phanos.engine.config import Config, _read_json, config_dir, data_dir
-from phanos.engine.hooks import HookRunner
+from phanos.engine.hooks import HookOutcome, HookRunner
 from phanos.engine.llm import LLMError, ProviderRegistry, usage_cost
 from phanos.engine.mcp import McpError, McpManager
 from phanos.engine.permission import PermissionPolicy
@@ -51,6 +51,37 @@ def _mcp_allowed(agent: AgentSpec) -> bool:
         return agent.name in ("build", "general")
     return not is_read_only(agent)
 
+
+# Outils virtuels donnant accès aux ressources des serveurs MCP connectés.
+MCP_RESOURCE_TOOLS: dict[str, dict[str, Any]] = {
+    "list_mcp_resources": {
+        "type": "function",
+        "function": {
+            "name": "list_mcp_resources",
+            "description": "Liste les ressources (documents, données) exposées par les serveurs MCP connectés.",
+            "parameters": {
+                "type": "object",
+                "properties": {"server": {"type": "string", "description": "Limiter à ce serveur (facultatif)"}},
+            },
+        },
+    },
+    "read_mcp_resource": {
+        "type": "function",
+        "function": {
+            "name": "read_mcp_resource",
+            "description": "Lit une ressource d'un serveur MCP, désignée par son serveur et son URI.",
+            "parameters": {
+                "type": "object",
+                "properties": {"server": {"type": "string"}, "uri": {"type": "string"}},
+                "required": ["server", "uri"],
+            },
+        },
+    },
+}
+
+# Message renvoyé au modèle par un hook (Stop, SubagentStop) : ce n'est pas un tour de l'utilisateur.
+HOOK_FEEDBACK_PREFIX = "[Retour de hook] "
+MAX_HOOK_CONTINUATIONS = 8
 
 DOOM_LOOP_THRESHOLD = 3
 COMPACT_RATIO = 0.75
@@ -187,6 +218,9 @@ class PhanosEngine:
         self._aborts: dict[str, asyncio.Event] = {}
         self._pending_perms: dict[str, tuple[asyncio.Future[str], str, str, PermissionPolicy]] = {}
         self._policies: dict[str, PermissionPolicy] = {}
+        self._hook_started: set[str] = set()  # sessions ayant déclenché SessionStart
+        self._hook_stops: dict[str, str] = {}  # `continue: false` demandé par un hook, par session
+        self._background: set[asyncio.Task[Any]] = set()
 
     # ------------------------------------------------------------------ bus
     def publish(self, etype: str, props: dict[str, Any]) -> None:
@@ -211,6 +245,10 @@ class PhanosEngine:
     async def close(self) -> None:
         for task in self._running.values():
             task.cancel()
+        if self.hooks.has("SessionEnd"):
+            for sid in list(self._hook_started):
+                with contextlib.suppress(Exception):
+                    await self._hook("SessionEnd", sid, {"reason": "exit"})
         for s in self.sessions.values():
             self.store.save(s)
         await self.mcp.close()
@@ -314,7 +352,8 @@ class PhanosEngine:
         return [
             i
             for i, m in enumerate(s.messages)
-            if m.get("role") == "user" and not str(m.get("content") or "").startswith(SUMMARY_PREFIX)
+            if m.get("role") == "user"
+            and not str(m.get("content") or "").startswith((SUMMARY_PREFIX, HOOK_FEEDBACK_PREFIX))
         ]
 
     def session_info(self, session_id: str) -> dict[str, Any]:
@@ -400,6 +439,8 @@ class PhanosEngine:
         head = s.messages[:last_user] or s.messages[:]
         if len(head) < 2:
             return False
+        if self.hooks.has("PreCompact"):
+            await self._hook("PreCompact", session_id, {"trigger": "manual", "custom_instructions": ""}, "manual")
         summary = ""
         async for kind, value in self.registry.stream_chat(
             provider_id,
@@ -445,6 +486,8 @@ class PhanosEngine:
                 speaker = "user"
                 if content.startswith(SUMMARY_PREFIX):
                     out += ["## Résumé (compaction)", "", content[len(SUMMARY_PREFIX) :].strip(), ""]
+                elif content.startswith(HOOK_FEEDBACK_PREFIX):
+                    out += ["## Hook", "", content[len(HOOK_FEEDBACK_PREFIX) :].strip(), ""]
                 else:
                     out += ["## Vous", "", content, ""]
             elif role == "assistant":
@@ -483,6 +526,22 @@ class PhanosEngine:
         fn["parameters"]["properties"]["subagent_type"]["enum"] = list(subs)
         fn["description"] += " Sous-agents : " + " ; ".join(f"{n} ({s.description})" for n, s in subs.items())
         return schema
+
+    def _agent_model(self, spec: AgentSpec, provider_id: str, model_id: str, sid: str) -> tuple[str, str]:
+        """Modèle propre à l'agent (`model: fournisseur/modèle`), sinon celui de la session."""
+        if not spec.model:
+            return provider_id, model_id
+        prov, _, mid = spec.model.partition("/")
+        if prov in self.registry.specs() and mid:
+            return prov, mid
+        self.publish(
+            "session.notice",
+            {
+                "sessionID": sid,
+                "message": f"Agent {spec.name} : fournisseur inconnu dans « {spec.model} », modèle de la session utilisé.",
+            },
+        )
+        return provider_id, model_id
 
     def set_agent(self, session_id: str, agent: str) -> None:
         spec = self.agents().get(agent)
@@ -536,14 +595,24 @@ class PhanosEngine:
     async def _run_prompt(self, session: Session, text: str, provider_id: str, model_id: str) -> None:
         sid = session.id
         self.publish("session.status", {"sessionID": sid, "status": {"type": "busy"}})
+        hook_context: list[str] = []
+        if sid not in self._hook_started:
+            self._hook_started.add(sid)
+            if self.hooks.has("SessionStart"):
+                source = "resume" if session.messages else "startup"
+                started = await self._hook("SessionStart", sid, {"source": source}, target=source)
+                if started.context:
+                    hook_context.append(started.context)
         if self.hooks.has("UserPromptSubmit"):
-            outcome = await self.hooks.run("UserPromptSubmit", {"session_id": sid, "prompt": text})
-            if outcome.blocked or outcome.message:
-                prefix = "Demande bloquée par un hook" if outcome.blocked else "Hook UserPromptSubmit"
-                self.publish("session.notice", {"sessionID": sid, "message": f"{prefix} : {outcome.message}"})
-            if outcome.blocked:
+            outcome = await self._hook("UserPromptSubmit", sid, {"prompt": text})
+            if outcome.blocked or outcome.stop:
+                why = outcome.message or outcome.stop_reason or "sans motif"
+                self.publish("session.notice", {"sessionID": sid, "message": f"Demande bloquée par un hook : {why}"})
+                self._hook_stops.pop(sid, None)
                 self.publish("session.status", {"sessionID": sid, "status": {"type": "idle"}})
                 return
+            if outcome.context:
+                hook_context.append(outcome.context)
         user_id = _id("msg")
         self.publish("message.updated", {"info": {"id": user_id, "sessionID": sid, "role": "user"}})
         turn = len(self._user_positions(session))
@@ -558,7 +627,10 @@ class PhanosEngine:
                 },
             )
         session.snapshots = (session.snapshots + [None] * turn)[:turn] + [tree]
-        session.messages.append({"role": "user", "content": text})
+        stored = text
+        if hook_context:
+            stored += "\n\n<contexte-hook>\n" + "\n\n".join(hook_context) + "\n</contexte-hook>"
+        session.messages.append({"role": "user", "content": stored})
         # fichiers joints avec @ : déjà lus par le modèle, l'outil edit peut les modifier directement
         for rel in re.findall(r'<fichier chemin="([^"]+)">', text):
             session.read_files.add(str((Path(self.project_dir) / rel).resolve()))
@@ -566,19 +638,21 @@ class PhanosEngine:
             visible = re.split(r"\n\n<(?:fichier|dossier) chemin=", text, maxsplit=1)[0]
             session.title = " ".join(visible.split())[:60] or "Nouvelle session"
         try:
-            await self._loop(
-                session,
-                self.agents().get(session.agent, AGENTS["build"]),
-                session.messages,
-                provider_id,
-                model_id,
-                self._aborts[sid],
-                emit=True,
-            )
-            if self.hooks.has("Stop"):
-                outcome = await self.hooks.run("Stop", {"session_id": sid})
-                if outcome.message:
-                    self.publish("session.notice", {"sessionID": sid, "message": f"Hook Stop : {outcome.message}"})
+            agent = self.agents().get(session.agent, AGENTS["build"])
+            provider_id, model_id = self._agent_model(agent, provider_id, model_id, sid)
+            abort = self._aborts[sid]
+            await self._loop(session, agent, session.messages, provider_id, model_id, abort, emit=True)
+            # Stop : un hook peut refuser la fin du tour (code 2 ou decision block) et renvoyer le
+            # modèle au travail avec sa raison. Plafonné pour ne jamais boucler sans fin.
+            for continuation in range(MAX_HOOK_CONTINUATIONS):
+                if abort.is_set() or not self.hooks.has("Stop") or self._hook_stops.pop(sid, None) is not None:
+                    break
+                outcome = await self._hook("Stop", sid, {"stop_hook_active": continuation > 0})
+                if not outcome.blocked or outcome.stop:
+                    break
+                session.messages.append({"role": "user", "content": HOOK_FEEDBACK_PREFIX + outcome.message})
+                self.publish("session.notice", {"sessionID": sid, "message": f"Hook Stop : {outcome.message}"})
+                await self._loop(session, agent, session.messages, provider_id, model_id, abort, emit=True)
         except asyncio.CancelledError:
             pass
         except Exception as exc:  # erreur fournisseur ou interne : on l'affiche, la session reste utilisable
@@ -594,8 +668,22 @@ class PhanosEngine:
                 },
             )
         finally:
+            self._hook_stops.pop(sid, None)
             self.store.save(session)
             self.publish("session.status", {"sessionID": sid, "status": {"type": "idle"}})
+
+    async def _hook(self, event: str, sid: str, payload: dict[str, Any], target: str = "") -> HookOutcome:
+        """Lance les hooks d'un événement et affiche à l'utilisateur leurs messages non bloquants."""
+        with contextlib.suppress(ValueError):
+            payload = {"transcript_path": str(self.store.path(sid)), **payload}
+        outcome = await self.hooks.run(event, {"session_id": sid, **payload}, target=target)
+        for notice in outcome.notices:
+            self.publish("session.notice", {"sessionID": sid, "message": f"Hook {event} : {notice}"})
+        if outcome.stop:
+            reason = outcome.stop_reason or "arrêt demandé"
+            self._hook_stops[sid] = reason
+            self.publish("session.notice", {"sessionID": sid, "message": f"Hook {event} : tour arrêté ({reason})"})
+        return outcome
 
     async def _loop(
         self,
@@ -617,6 +705,8 @@ class PhanosEngine:
                 {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}}
                 for t in self.mcp.tools()
             ]
+            if self.mcp.resources():
+                tools += list(MCP_RESOURCE_TOOLS.values())
         recent_calls: list[str] = []
         last_text = ""
         model_info = self.registry.find(provider_id, model_id)
@@ -764,9 +854,36 @@ class PhanosEngine:
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": res})
             if emit:
                 self.store.save(session)
-            if stop_turn:
+            if stop_turn or sid in self._hook_stops:
                 break
         return last_text
+
+    async def _mcp_resource_tool(self, name: str, args: dict[str, Any], ask: Any) -> ToolResult:
+        if name == "list_mcp_resources":
+            only = str(args.get("server") or "")
+            items = [r for r in self.mcp.resources() if not only or r.server == only]
+            if not items:
+                return ToolResult("Aucune ressource MCP" + (f" pour {only}." if only else "."), title="ressources MCP")
+            lines = [
+                f"- {r.server} · {r.uri} · {r.name}"
+                + (f" ({r.mime})" if r.mime else "")
+                + (f" : {r.description}" if r.description else "")
+                for r in items[:200]
+            ]
+            return ToolResult("\n".join(lines), title=f"{len(items)} ressource(s) MCP")
+        server_name, uri = str(args.get("server") or ""), str(args.get("uri") or "")
+        server = self.mcp.server(server_name)
+        if server is None:
+            known = ", ".join(s.spec.name for s in self.mcp.connected()) or "aucun"
+            raise ToolError(f"Serveur MCP inconnu ou déconnecté : {server_name}. Connectés : {known}.")
+        if not uri:
+            raise ToolError("Le paramètre `uri` est requis (voir list_mcp_resources).")
+        await ask("mcp", [f"{server_name}_resource"], {"tool": name, "server": server_name, "input": args})
+        try:
+            text = await server.read_resource(uri)
+        except McpError as exc:
+            raise ToolError(f"MCP {server_name} : {exc}") from exc
+        return ToolResult(text[:30_000], title=f"{server_name} · {uri}")
 
     def _part(self, sid: str, msg_id: str, part: dict[str, Any]) -> None:
         self.publish(
@@ -814,10 +931,17 @@ class PhanosEngine:
 
         push()
         policy = self._policy(session)
+        # Décision d'un hook PreToolUse : « allow » saute la demande d'accord (jamais une règle deny
+        # de la configuration), « ask » force la demande même pour une action autorisée d'office.
+        hook_decision: str | None = None
 
         async def ask(permission: str, patterns: list[str], metadata: dict[str, Any]) -> None:
             for pattern in patterns or ["*"]:
                 action = policy.evaluate(permission, pattern)
+                if hook_decision == "allow" and action == "ask":
+                    continue
+                if hook_decision == "ask" and action == "allow":
+                    action = "ask"
                 if action == "allow":
                     continue
                 if action == "deny":
@@ -827,6 +951,11 @@ class PhanosEngine:
                 self._pending_perms[req_id] = (fut, sid, permission, policy)
                 state["status"] = "pending"
                 push()
+                if self.hooks.has("Notification"):
+                    note = f"Phanos demande l'autorisation : {permission} {pattern}".strip()
+                    task = asyncio.create_task(self._hook("Notification", sid, {"message": note}))
+                    self._background.add(task)
+                    task.add_done_callback(self._background.discard)
                 self.publish(
                     "permission.asked",
                     {
@@ -875,14 +1004,31 @@ class PhanosEngine:
                     update({"output": "\n".join(steps[-8:]), "steps": len(steps)})
 
             child.agent = spec.name
+            sub_provider, sub_model = self._agent_model(spec, provider_id, model_id, sid)
             self._policies[child.id] = policy  # le sous-agent hérite des autorisations
             msgs: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
             try:
                 text = await self._loop(
-                    child, spec, msgs, provider_id, model_id, abort, emit=False, progress=on_progress
+                    child, spec, msgs, sub_provider, sub_model, abort, emit=False, progress=on_progress
                 )
+                for continuation in range(MAX_HOOK_CONTINUATIONS):
+                    if abort.is_set() or not self.hooks.has("SubagentStop"):
+                        break
+                    outcome = await self._hook(
+                        "SubagentStop", sid, {"stop_hook_active": continuation > 0, "agent": spec.name}
+                    )
+                    if not outcome.blocked or outcome.stop:
+                        break
+                    msgs.append({"role": "user", "content": HOOK_FEEDBACK_PREFIX + outcome.message})
+                    text = (
+                        await self._loop(
+                            child, spec, msgs, sub_provider, sub_model, abort, emit=False, progress=on_progress
+                        )
+                        or text
+                    )
             finally:
                 self._policies.pop(child.id, None)
+                self._hook_stops.pop(child.id, None)
             return text or "(le sous-agent n'a rien renvoyé)"
 
         ctx = ToolContext(
@@ -901,19 +1047,23 @@ class PhanosEngine:
             if bad_json:
                 raise ToolError("Arguments JSON invalides : renvoyez un objet JSON valide.")
             remote = self.mcp.find(name) if _mcp_allowed(agent) and name not in TOOLS else None
-            if remote is None and (name not in agent.tools or name not in TOOLS):
+            resource_tool = name in MCP_RESOURCE_TOOLS and _mcp_allowed(agent) and bool(self.mcp.resources())
+            if remote is None and not resource_tool and (name not in agent.tools or name not in TOOLS):
                 raise ToolError(f"Outil inconnu ou indisponible pour l'agent {agent.name} : {name}")
             signature = name + json.dumps(args, sort_keys=True)
             recent_calls.append(signature)
             if recent_calls[-DOOM_LOOP_THRESHOLD:] == [signature] * DOOM_LOOP_THRESHOLD:
                 await ask("doom_loop", [name], {"tool": name, "input": args})
             if self.hooks.has("PreToolUse"):
-                outcome = await self.hooks.run(
-                    "PreToolUse", {"session_id": sid, "tool_name": name, "tool_input": args}, target=name
-                )
+                outcome = await self._hook("PreToolUse", sid, {"tool_name": name, "tool_input": args}, target=name)
+                if outcome.stop:
+                    raise ToolError(f"Tour arrêté par un hook : {outcome.stop_reason or 'arrêt demandé'}")
                 if outcome.blocked:
                     raise ToolError(f"Bloqué par un hook : {outcome.message}")
-            if remote is not None:
+                hook_decision = outcome.decision
+            if resource_tool:
+                result = await self._mcp_resource_tool(name, args, ask)
+            elif remote is not None:
                 server, mtool = remote
                 await ask("mcp", [name], {"tool": name, "server": server.spec.name, "input": args})
                 try:
@@ -926,14 +1076,17 @@ class PhanosEngine:
             else:
                 result = await TOOLS[name].run(args, ctx)
             if self.hooks.has("PostToolUse"):
-                outcome = await self.hooks.run(
+                outcome = await self._hook(
                     "PostToolUse",
-                    {"session_id": sid, "tool_name": name, "tool_input": args, "tool_response": result.output},
+                    sid,
+                    {"tool_name": name, "tool_input": args, "tool_response": result.output},
                     target=name,
                 )
-                if outcome.message:
+                # L'outil a déjà tourné : un blocage ou un contexte devient un retour pour le modèle.
+                feedback = "\n".join(filter(None, [outcome.message if outcome.blocked else "", outcome.context]))
+                if feedback:
                     result = ToolResult(
-                        output=f"{result.output}\n\n[hook PostToolUse] {outcome.message}",
+                        output=f"{result.output}\n\n[hook PostToolUse] {feedback}",
                         title=result.title,
                         metadata=result.metadata,
                     )
@@ -990,6 +1143,8 @@ class PhanosEngine:
         single_turn = not head
         if single_turn:
             head = messages[:]
+        if emit and self.hooks.has("PreCompact"):
+            await self._hook("PreCompact", session.id, {"trigger": "auto", "custom_instructions": ""}, "auto")
         summary = ""
         async for kind, value in self.registry.stream_chat(
             provider_id,
