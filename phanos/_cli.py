@@ -118,6 +118,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-turns", type=int, default=None, metavar="N", help="Avec -p : nombre maximal d'étapes de l'agent"
     )
     parser.add_argument(
+        "--prove",
+        metavar="COMMANDE",
+        default=None,
+        help="Avec -p : preuve exigée. La commande doit échouer avant et réussir après, tests inchangés "
+        "(code 0 prouvé, 3 non prouvé, 4 preuve invalide)",
+    )
+    parser.add_argument(
+        "--protect",
+        action="append",
+        default=[],
+        metavar="MOTIF",
+        help="Avec --prove : autres fichiers que l'agent ne doit pas modifier (répétable)",
+    )
+    parser.add_argument(
         "--models",
         action="store_true",
         help="Lister tous les modèles découverts (providers connectés) et quitter",
@@ -180,6 +194,35 @@ async def _list_models_cli(project_dir: str) -> int:
         return 0
     finally:
         await client.close()
+
+
+def _run_proven(args: argparse.Namespace, project_dir: str, run_agent) -> int:
+    """Encadre la demande par la commande de preuve ; le verdict va sur la sortie d'erreur."""
+    from pathlib import Path
+
+    from phanos.engine import proof
+
+    project = Path(project_dir)
+    err = Console(stderr=True, markup=False, highlight=False)
+    before = proof.run_check(args.prove, project)
+    if before.code in (0, 126, 127):
+        why = "elle réussit déjà" if before.code == 0 else "elle est introuvable ou non exécutable"
+        err.print(f"PREUVE INVALIDE : la commande ne peut rien prouver, {why}. Rien n'a été fait.")
+        return proof.INVALID
+    files = proof.protected_files(project, args.prove, args.protect)
+    err.print(f"Preuve : échec initial confirmé (code {before.code}), {len(files)} fichier(s) protégé(s).")
+    code = run_agent()
+    changed = proof.tampered(files, proof.protected_files(project, args.prove, args.protect))
+    if changed:
+        err.print(f"NON PROUVÉ : fichiers de preuve modifiés : {', '.join(changed[:8])}")
+        return proof.NOT_PROVEN
+    after = proof.run_check(args.prove, project)
+    if after.code != 0:
+        err.print(f"NON PROUVÉ : la commande échoue encore (code {after.code}).\n{after.tail}")
+        return proof.NOT_PROVEN
+    suffix = f" (la session s'est pourtant terminée avec le code {code})" if code else ""
+    err.print(f"PROUVÉ : « {args.prove} » échouait, elle réussit, tests inchangés{suffix}.")
+    return proof.PROVEN
 
 
 async def _run_single_prompt_cli(
@@ -485,8 +528,8 @@ def main() -> None:
         parser.error(f"dossier de projet introuvable : {args.project_dir}")
     if args.yes and args.prompt is None:
         parser.error("--yes ne s'utilise qu'avec -p (l'interface demande toujours votre accord)")
-    if args.prompt is None and (args.output_format != "text" or args.max_turns is not None or args.agent):
-        parser.error("--output-format, --agent et --max-turns ne s'utilisent qu'avec -p")
+    if args.prompt is None and (args.output_format != "text" or args.max_turns is not None or args.agent or args.prove):
+        parser.error("--output-format, --agent, --max-turns et --prove ne s'utilisent qu'avec -p")
     if args.max_turns is not None and args.max_turns < 1:
         parser.error("--max-turns doit être au moins 1")
     if args.session and PhanosEngine(project_dir=project_dir).store.load(args.session) is None:
@@ -511,8 +554,9 @@ def main() -> None:
         if piped:
             args.prompt = f"{args.prompt}\n\n{piped}"
     if args.prompt:
-        raise SystemExit(
-            asyncio.run(
+
+        def run_agent() -> int:
+            return asyncio.run(
                 _run_single_prompt_cli(
                     project_dir=project_dir,
                     prompt=args.prompt,
@@ -525,7 +569,8 @@ def main() -> None:
                     max_turns=args.max_turns,
                 )
             )
-        )
+
+        raise SystemExit(_run_proven(args, project_dir, run_agent) if args.prove else run_agent())
 
     from phanos.ui.app import PhanosApp
 

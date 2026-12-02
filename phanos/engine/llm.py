@@ -293,7 +293,9 @@ class ProviderRegistry:
                                 continue
                             if resp.status_code == 400 and _malformed_tool_call(detail) and attempt < MAX_ATTEMPTS - 1:
                                 # Appel d'outil mal formé par le modèle (outil inventé, JSON cassé) : le
-                                # fournisseur rejette la réponse entière. Le tirage suivant est souvent bon.
+                                # fournisseur rejette la réponse entière. Renvoyer la même requête redonne
+                                # souvent la même erreur : on dit au modèle ce qui a été refusé.
+                                body["messages"] = _with_tool_correction(body["messages"], body.get("tools"), detail)
                                 continue
                             if resp.status_code == 400 and "stream_options" in body:
                                 body.pop("stream_options")
@@ -302,6 +304,7 @@ class ProviderRegistry:
                                 await asyncio.sleep(_retry_delay(resp.headers, attempt))
                                 continue
                             raise LLMError(f"{spec.name} HTTP {resp.status_code} : {_error_message(detail)}")
+                        said_text = retry = False
                         async for line in resp.aiter_lines():
                             if not line.startswith("data:"):
                                 continue
@@ -313,7 +316,17 @@ class ProviderRegistry:
                             except json.JSONDecodeError:
                                 continue
                             if chunk.get("error"):
-                                raise LLMError(_error_message(json.dumps(chunk["error"])))
+                                detail = json.dumps(chunk["error"])
+                                if _malformed_tool_call(detail) and not said_text and attempt < MAX_ATTEMPTS - 1:
+                                    # Même rejet, mais annoncé en cours de flux : correction et relance.
+                                    body["messages"] = _with_tool_correction(
+                                        body["messages"], body.get("tools"), detail
+                                    )
+                                    calls.clear()
+                                    slot_of.clear()
+                                    retry = True
+                                    break
+                                raise LLMError(_error_message(detail))
                             received = True
                             if chunk.get("usage"):
                                 yield ("usage", chunk["usage"])
@@ -323,6 +336,7 @@ class ProviderRegistry:
                                 if reason:
                                     yield ("reasoning", str(reason))
                                 if delta.get("content"):
+                                    said_text = True
                                     yield ("text", str(delta["content"]))
                                 for tc in delta.get("tool_calls") or []:
                                     try:
@@ -349,6 +363,8 @@ class ProviderRegistry:
                                         slot["arguments"] += fn["arguments"]
                                 if choice.get("finish_reason"):
                                     finish = str(choice["finish_reason"])
+                    if retry:
+                        continue
                     break
                 except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ReadError) as exc:
                     # Coupure réseau : on ne relance que si rien n'a encore été transmis à l'appelant.
@@ -364,6 +380,20 @@ class ProviderRegistry:
 
 
 MAX_ATTEMPTS = 5
+
+
+_CORRECTION = "Ton dernier appel d'outil a été refusé"
+
+
+def _with_tool_correction(messages: list[dict[str, Any]], tools: Any, detail: str) -> list[dict[str, Any]]:
+    names = ", ".join(t.get("function", {}).get("name", "") for t in tools or [])
+    note = (
+        f"{_CORRECTION} : {_error_message(detail)[:300]}\n"
+        f"Seuls ces outils existent : {names}. Pour lister des fichiers, utilise `list` ou `glob`. "
+        "Recommence avec un appel valide."
+    )
+    kept = [m for m in messages if not str(m.get("content") or "").startswith(_CORRECTION)]
+    return [*kept, {"role": "user", "content": note}]
 
 
 def _malformed_tool_call(detail: str) -> bool:

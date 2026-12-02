@@ -743,6 +743,7 @@ class PhanosEngine:
         max_steps = agent.max_steps
         if self.max_steps_override:
             max_steps = max(1, min(max_steps, self.max_steps_override))
+        empty_replies = 0
         for step in range(max_steps):
             if abort.is_set():
                 break
@@ -837,6 +838,19 @@ class PhanosEngine:
                 u["cost"] += usage_cost(model_info, p_tok, c_tok)
                 u["context"] = p_tok + c_tok
                 self.publish("session.usage", {"sessionID": sid, "usage": dict(u), "contextLimit": context_limit})
+
+            if not calls and not text_buf.strip() and not abort.is_set():
+                # Ni texte ni outil (certains modèles ne produisent que du raisonnement) : on
+                # redemande, sans enregistrer ce message vide ; puis on le dit au lieu de se taire.
+                empty_replies += 1
+                if empty_replies <= 2 and step < max_steps - 1:
+                    continue
+                if emit:
+                    self.publish(
+                        "session.notice",
+                        {"sessionID": sid, "message": "Le modèle a renvoyé une réponse vide.", "blocked": True},
+                    )
+                break
 
             assistant: dict[str, Any] = {"role": "assistant", "content": text_buf or None}
             if calls:

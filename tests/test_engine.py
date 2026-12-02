@@ -290,3 +290,17 @@ def test_harmless_awk_and_sed_in_pipelines():
     )
     for cmd in bad:
         assert pol.evaluate("bash", cmd) != "allow", cmd
+
+
+def test_empty_reply_is_retried_then_reported(isolated_dirs):
+    async def main():
+        eng = PhanosEngine(project_dir=str(isolated_dirs))
+        eng.registry.stream_chat = scripted([[("reasoning", "hm")], [("text", "voilà")]])
+        s = await eng.create_session("t")
+        await drive(eng, s["id"], "salut")
+        assert [m.get("content") for m in eng.history(s["id"])] == ["salut", "voilà"]
+        eng.registry.stream_chat = scripted([[("reasoning", "a")], [("reasoning", "b")], [("reasoning", "c")]])
+        await drive(eng, s["id"], "encore")
+        assert eng.history(s["id"])[-1] == {"role": "user", "content": "encore"}
+
+    asyncio.run(main())

@@ -154,3 +154,38 @@ async def test_malformed_tool_call_is_retried(tmp_path, monkeypatch):
     await engine.add_custom_openai_provider("loc", "LOC", "http://local.test/v1", "k", ["m"])
     out = [e async for e in engine.registry.stream_chat("loc", "m", [{"role": "user", "content": "x"}])]
     assert ("text", "ok") in out and len(calls) == 2
+    # La relance dit au modèle ce qui a été refusé, au lieu de répéter la même requête.
+    assert "commentary" in calls[1]["messages"][-1]["content"] and len(calls[0]["messages"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_invented_tool_rejected_mid_stream_is_corrected(tmp_path, monkeypatch):
+    import json
+
+    import httpx
+
+    from phanos.engine import PhanosEngine
+
+    calls = []
+
+    def sse(*chunks):
+        body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    def handler(request):
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            think = {"choices": [{"delta": {"reasoning": "hm"}}]}
+            return sse(think, {"error": {"message": "tool call validation failed: attempted to call tool 'ls'"}})
+        return sse({"choices": [{"delta": {"content": "ok"}}]})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(handler)})
+    )
+    engine = PhanosEngine(project_dir=str(tmp_path))
+    await engine.add_custom_openai_provider("loc", "LOC", "http://local.test/v1", "k", ["m"])
+    out = [e async for e in engine.registry.stream_chat("loc", "m", [{"role": "user", "content": "x"}])]
+    assert ("text", "ok") in out and "'ls'" in calls[1]["messages"][-1]["content"]
