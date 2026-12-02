@@ -1,275 +1,248 @@
 # Phanos
 
-Phanos est un agent de développement IA qui tourne dans le terminal. Il lit le code, le modifie,
-lance des commandes, gère une liste de tâches et vous rend la main, en s'appuyant sur les modèles
-de votre choix (Groq, OpenRouter, OpenAI, Ollama, ou toute API compatible OpenAI).
+English | [Français](README.fr.md)
 
-Le moteur agentique est écrit en Python et n'a aucune dépendance à un serveur externe : une seule
-commande, `phanos`, et un phénix animé pour vous tenir compagnie.
+Phanos is an AI coding agent for the terminal. It reads and edits code, runs commands and keeps a
+task list, using the model provider you choose. The agent engine is written in Python and runs in
+the Phanos process.
 
-## Installation
+The interface, `--help` output and messages are currently in French.
 
-Prérequis : Linux ou macOS, Python 3.11 ou plus (installé automatiquement par `uv` si besoin), `git`
-recommandé.
+**There is no sandbox.** Approved commands run with your user's rights, and code is sent to the
+provider you select. Read the [threat model](docs/threat-model.md) first.
+
+## Install
+
+Requirements: Linux or macOS (CI runs on Linux), Python 3.11 or later, `git` recommended (needed
+for `/undo`). The package is not published on PyPI and the repository is private, so you need
+access to it.
 
 ```sh
 git clone https://github.com/TheShellMaster/phanos.git
 cd phanos && ./install.sh
-```
-
-Le script installe [uv](https://docs.astral.sh/uv/) s'il est absent, puis Phanos comme outil isolé
-(`uv tool install`). Depuis un clone, l'installation est éditable : `phanos upgrade` fait un `git pull`.
-
-Vérifiez ensuite l'installation :
-
-```sh
 phanos doctor
 ```
 
-### Clés API
+`install.sh` installs [uv](https://docs.astral.sh/uv/) if it is missing (by piping its installer to
+`sh`), then installs Phanos with `uv tool install` and Python 3.12. From a clone the install is
+editable, and `phanos upgrade` runs `git pull --ff-only`. Outside a clone, the script installs from
+`PHANOS_REPO` (git URL) at `PHANOS_REF` (default `main`).
 
-Phanos lit les clés dans l'environnement ou dans `~/.env` : `GROQ_API_KEY`, `OPENROUTER_API_KEY`,
-`OPENAI_API_KEY`, `OLLAMA_API_KEY`… Vous pouvez aussi les saisir dans l'application avec `/provider`
-(elles sont alors stockées dans `~/.config/phanos/`, en permissions 600). Ollama local est détecté
-automatiquement.
+### Providers and API keys
 
-## Utilisation
+| Provider id | Key variable |
+|---|---|
+| `openrouter` | `OPENROUTER_API_KEY` |
+| `groq` | `GROQ_API_KEY` |
+| `openai` | `OPENAI_API_KEY` |
+| `anthropic` | `ANTHROPIC_API_KEY` |
+| `mistral` | `MISTRAL_API_KEY` |
+| `deepseek` | `DEEPSEEK_API_KEY` |
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
+| `nvidia` | `NVIDIA_API_KEY` |
+| `ollama-cloud` | `OLLAMA_API_KEY` |
+| `ollama` (local, `127.0.0.1:11434`) | none required (`OLLAMA_LOCAL_KEY` optional) |
+
+Keys come from `/provider` (stored in `~/.config/phanos/auth.json`, mode 600), the environment,
+`~/.env`, or the project's `.env` if git does not track it. `/provider` also adds OpenAI-compatible
+servers.
+
+## Usage
 
 ```sh
-phanos                 # dans le dossier du projet
-phanos ~/mon/projet    # ou en indiquant le dossier
-phanos -c              # reprendre la dernière session
-phanos -s ses_…        # reprendre une session précise
+phanos                      # in the current project
+phanos ~/my/project         # or name the directory
+phanos -m provider/model    # initial model
+phanos -c                   # continue the last session of this directory
+phanos -s ses_...           # resume a given session
 ```
 
-### Sans interface (scripts, CI)
+### Without the interface
 
 ```sh
-phanos -p "corrige le test qui échoue"      # actions qui modifient le projet refusées
-cat erreur.log | phanos -p                   # invite lue sur l'entrée standard
-phanos -y -p "corrige le test qui échoue"   # tout autoriser (dossiers de confiance)
+phanos -p "fix the failing test"        # actions that need approval: asked on a TTY, refused otherwise
+cat error.log | phanos -p               # prompt read from standard input
+phanos -y -p "fix the failing test"     # approve everything (trusted directories only)
 ```
 
-La sortie standard ne contient que la réponse finale ; la progression va sur la sortie d'erreur.
-Options : `--output-format text|json|stream-json` (JSON : résultat, session, coût ; stream-json : un
-événement par ligne), `--agent nom`, `--max-turns n`.
+Standard output carries the final answer; progress goes to standard error.
 
-Code de retour : `0` succès, `1` erreur ou action refusée, `2` aucun provider configuré.
-
-| Saisie | Effet |
+| Option (with `-p`) | Effect |
 |---|---|
-| texte libre | demande à l'agent |
-| `@chemin` | joint un fichier ou un dossier (complétion avec →) |
-| `@image.png` ou image glissée | transmise aux modèles avec vision (5 Mo maximum) |
-| `!commande` | exécute une commande shell et l'ajoute au contexte |
-| `/commande` | commande interne (complétion avec →), `/help` pour la liste |
+| `-y`, `--yes` | approve all actions; `deny` rules still apply |
+| `--output-format text\|json\|stream-json` | answer only, one result object, or one JSON event per line |
+| `--agent NAME` | primary agent (`build`, `plan`, or custom) |
+| `--max-turns N` | maximum number of agent steps |
+| `--prove COMMAND` | require a command to fail before and pass after (below) |
+| `--protect PATTERN` | with `--prove`, more files the agent must not change (repeatable) |
 
-### Raccourcis
+Exit codes: `0` success, `1` error or refused action, `2` usage error, unknown agent or no provider.
 
-| Touche | Action |
+### `--prove`
+
+```sh
+phanos -y -p "fix the date parsing bug" --prove "pytest -q tests/test_dates.py"
+```
+
+Phanos runs the command first; if it already succeeds, or exits with 126 or 127, nothing is done.
+After the agent finishes, protected files (test files, common test configuration, files named in the
+command, `--protect` matches) must be unchanged and the command must succeed. Exit codes: `0` proven,
+`3` not proven, `4` invalid proof. The command runs without a permission prompt, with a 600 second
+limit. This is a check, not a guarantee: [it can be bypassed](docs/threat-model.md#--prove-can-be-bypassed).
+
+### Other commands
+
+```sh
+phanos --sessions                     # sessions of this directory
+phanos --export last -f md -o s.md    # export a session (md or json)
+phanos --models                       # discovered models
+phanos --version
+phanos upgrade
+phanos doctor
+phanos uninstall [--purge] [-y]       # --purge also deletes sessions and configuration
+phanos serve [--host H] [--port P] [--token T] [DIRECTORY]
+```
+
+## In the interface
+
+| Input | Effect |
 |---|---|
-| `Tab` | bascule entre l'agent **build** (modifie) et **plan** (lecture seule) |
-| `Échap` | interrompt la génération |
-| `ctrl+z` | annule le dernier tour, fichiers compris |
-| `ctrl+b` | panneau latéral : contexte, tokens, coût, fichiers modifiés, tâches |
-| `ctrl+o` | détails des outils |
-| `ctrl+n` / `F3` | nouvelle session / liste des sessions |
-| `F2` | choix du modèle |
-| `F4` | rédiger le message dans `$EDITOR` |
-| `@fichier` | joindre un fichier ou un dossier |
-| `!commande` | lancer une commande shell |
-| `/` | liste des commandes |
+| free text | request to the agent |
+| `@path` | attach a file or directory from the project |
+| `@image.png` or an image path | send the image to vision models (5 MB maximum) |
+| `!command` | run a shell command directly, without a permission prompt |
+| `/command` | built-in or custom command |
 
-Un clic sur un message ouvre ses options : copier, modifier et renvoyer, revenir à ce point,
-bifurquer dans une nouvelle session, exporter.
+| Key | Action |
+|---|---|
+| `Tab` | switch between the **build** and **plan** agents |
+| `Esc` | interrupt generation |
+| `ctrl+z` | undo the last turn, files included |
+| `ctrl+b` | side panel |
+| `ctrl+o` | tool details |
+| `ctrl+n` / `F3` | new session / session list |
+| `F2` | model picker |
+| `F4` | write the message in `$VISUAL` or `$EDITOR` |
 
-### Commandes
+Commands: `/help` `/model` `/models` `/free` `/agent` `/agents` `/hooks` `/mcp` `/provider`
+`/connect` `/new` `/clear` `/sessions` `/resume` `/rename` `/fork` `/undo` `/redo` `/compact`
+`/copy` `/export` `/todo` `/details` `/status` `/usage` `/cost` `/context` `/permissions` `/config`
+`/review` `/memory` `/doctor` `/theme` `/init` `/editor` `/exit` `/quit`.
 
-`/model` `/models` `/free` `/agent` `/agents` `/hooks` `/mcp` `/provider` `/connect` · `/new` `/sessions`
-`/resume` `/rename` `/fork` `/clear` · `/undo` `/redo` `/compact` · `/copy` `/export` · `/todo` `/details`
-`/status` `/usage` `/cost` `/context` `/permissions` `/config` `/review` `/memory` `/doctor` · `/init`
-`/editor` `/help` `/exit`
+Themes are `sombre` (dark, default), `clair` (light) and `contraste` (high contrast):
+`/theme clair`.
 
-### Annuler sans risque
+### Undo
 
-Avant chaque demande, Phanos prend un instantané du projet dans un dépôt git séparé
-(`~/.local/share/phanos/snapshots/`) qui ne touche jamais à votre propre dépôt. `/undo` retire le
-dernier tour **et** restaure les fichiers créés, modifiés ou supprimés ; `/redo` le rétablit.
+Before each request Phanos snapshots the project into a separate git directory under
+`~/.local/share/phanos/snapshots/`, leaving your repository alone. `/undo` removes the last turn and
+restores the files; `/redo` brings it back. It does not cover ignored files, files over 5 MB or
+effects outside the project. Snapshots are disabled without git, in your home directory or `/`, and
+for very large directories.
 
-## Commandes personnalisées
+## Agent tools and permissions
 
-Un fichier `.phanos/commands/test.md` (ou `.claude/commands/`, `.opencode/command/`, `~/.config/phanos/commands/`)
-devient la commande `/test`. `$ARGUMENTS` reçoit le texte tapé après la commande :
+Tools: `bash`, `read`, `write`, `edit`, `multiedit`, `glob`, `grep`, `list`, `todowrite`,
+`todoread`, `webfetch`, `websearch`, `task` (sub-agent). `websearch` uses Brave (`BRAVE_API_KEY` or
+`BRAVE_SEARCH_API_KEY`), else Tavily (`TAVILY_API_KEY`), else DuckDuckGo; search keys are read from
+the environment or `~/.env` only.
+
+By default, reading and searching inside the project need no approval, nor do shell commands matched
+as read-only. File edits, other commands, web access, MCP tools and access outside the project ask.
+The **plan** agent cannot use the edit tools, but a shell command you approve can still change things.
+
+Rules go in `~/.config/phanos/config.json`:
+
+```json
+{"permission": {"edit": "ask", "bash": {"git status*": "allow", "rm -rf*": "deny", "*": "ask"}}}
+```
+
+A project's `.phanos/config.json` can tighten these rules, not loosen them, and cannot declare
+providers or hooks.
+
+### Language diagnostics
+
+After a file write, errors from an installed language server are returned to the model:
+`pyright-langserver`, `basedpyright-langserver`, `ruff server`, `typescript-language-server`,
+`gopls`, `rust-analyzer`, `clangd`. Phanos installs none of them. Disable with `"lsp": false` or
+`PHANOS_NO_LSP=1`.
+
+## Extending
+
+**Instructions.** `AGENTS.md`, `CLAUDE.md`, `PHANOS.md`, `.cursorrules` and
+`.github/copilot-instructions.md` (searched up to the repository root or your home directory) and
+`~/.config/phanos/AGENTS.md` are added to the system prompt. `/init` generates an `AGENTS.md`.
+
+**Custom commands.** Markdown files in `.phanos/commands/`, `.claude/commands/`,
+`.opencode/command/`, `.opencode/commands/` or `~/.config/phanos/commands/`. `test.md` becomes
+`/test`; `$ARGUMENTS`, `$1`, `$2` are substituted.
+
+**Custom agents.** Markdown files in `.phanos/agents/`, `.claude/agents/`, `.opencode/agent/`,
+`.opencode/agents/` or `~/.config/phanos/agents/`. The body is the agent's instructions. Built-in
+agents (`build`, `plan`, `general`, `explore`) cannot be replaced.
 
 ```markdown
 ---
-description: Lancer les tests et corriger
----
-Lance les tests de $ARGUMENTS et corrige les échecs.
-```
-
-## Agents et sous-agents
-
-Phanos fournit quatre agents intégrés : **build** (lit et modifie), **plan** (lecture seule),
-et les sous-agents **general** et **explore**. `Tab` bascule entre build et plan ; `/agent nom`
-choisit un agent principal, `/agents` liste tout.
-
-Un agent personnalisé est un fichier Markdown dans `.phanos/agents/`, `.claude/agents/`,
-`.opencode/agent/` ou `~/.config/phanos/agents/` :
-
-```markdown
----
-description: Relit le code et signale les défauts
-mode: subagent            # primary | subagent | all (subagent par défaut)
-tools: read, grep, glob   # ou liste YAML, ou dict opencode (read: true)
+description: Reviews code and reports defects
+mode: subagent            # primary | subagent | all
+tools: read, grep, glob
 max_steps: 20
 temperature: 0.2
-model: groq/llama-3.3-70b-versatile   # facultatif : fournisseur/modèle
+model: groq/llama-3.3-70b-versatile   # optional: provider/model
 ---
-Vous êtes un relecteur exigeant…
+You are a demanding reviewer.
 ```
 
-Le corps devient les instructions de l'agent. Un sous-agent sans aucun outil d'écriture est
-automatiquement en lecture seule. Les sous-agents sont lançables par l'agent principal via l'outil
-`task`. Les agents intégrés ne peuvent pas être remplacés.
-
-## Hooks
-
-Des commandes shell déclenchées par les événements du moteur, au format Claude Code, déclarées sous
-la clé `hooks` de `~/.config/phanos/config.json` uniquement (un dépôt cloné ne peut donc rien exécuter
-à l'ouverture). `/hooks` liste ceux qui sont configurés.
+**Hooks.** Shell commands run on engine events, in Claude Code format, read from
+`~/.config/phanos/config.json` only:
 
 ```json
-{
-  "hooks": {
-    "PreToolUse": [{"matcher": "bash|edit", "hooks": [{"type": "command", "command": "./verif.sh"}]}],
-    "PostToolUse": [{"matcher": "edit", "hooks": [{"type": "command", "command": "ruff format -q ."}]}],
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "journal.sh"}]}],
-    "Stop": [{"hooks": [{"type": "command", "command": "notify-send Phanos 'Tour terminé'"}]}]
-  }
-}
+{"hooks": {"PostToolUse": [{"matcher": "edit", "hooks": [{"type": "command", "command": "ruff format -q ."}]}]}}
 ```
 
-Événements : `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `Notification`,
-`PreCompact` (`manual`/`auto`), `SessionStart` (`startup`/`resume`), `SessionEnd`. Les hooks d'un même
-événement s'exécutent en parallèle.
+Events: `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `Notification`,
+`PreCompact`, `SessionStart`, `SessionEnd`. The command receives JSON on standard input and
+`PHANOS_PROJECT_DIR` / `CLAUDE_PROJECT_DIR`. Exit code 2 blocks.
 
-La commande reçoit un objet JSON sur l'entrée standard (`hook_event_name`, `cwd`, `session_id`,
-`tool_name`, `tool_input`, `tool_response`, `prompt`… selon l'événement) et les variables
-`PHANOS_PROJECT_DIR` / `CLAUDE_PROJECT_DIR`. Un code de sortie 2 bloque l'action et transmet la sortie
-d'erreur au modèle ; un autre code non nul est signalé à l'utilisateur. Une sortie JSON est comprise :
-`continue: false`, `systemMessage`, `decision: "block"` + `reason`, et `hookSpecificOutput`
-(`permissionDecision` allow/deny/ask pour PreToolUse, `additionalContext`). Un hook `Stop` qui bloque
-relance l'agent avec sa raison (8 relances au plus).
-
-## Serveurs MCP
-
-Déclarez-les dans `~/.config/phanos/config.json`, au format Claude Code (`mcpServers`) ou opencode (`mcp`) :
+**MCP servers.** Declare them in `~/.config/phanos/config.json` under `mcpServers` (Claude Code
+format) or `mcp` (opencode format):
 
 ```json
-{
-  "mcpServers": {
-    "fichiers": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]},
-    "distant": {"type": "http", "url": "https://exemple.com/mcp", "headers": {"Authorization": "Bearer ${MON_TOKEN}"}}
-  }
-}
+{"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]}}}
 ```
 
-Leurs outils apparaissent sous le nom `<serveur>_<outil>` et demandent l'accord avant chaque usage
-(`"permission": {"mcp": "allow"}` pour ne plus demander). Un `.mcp.json` à la racine du projet est lu aussi,
-mais ses serveurs ne démarrent qu'après `/mcp approve <nom>` : lancer un serveur, c'est exécuter son code.
-`/mcp` affiche l'état de chaque serveur, ses outils, prompts et ressources, `/mcp restart` les relance.
-Les prompts d'un serveur deviennent des commandes `/serveur:prompt` ; l'agent lit ses ressources avec
-`list_mcp_resources` et `read_mcp_resource`.
+Servers from a project's `.mcp.json` start only after `/mcp approve <name>`. `/mcp` shows their
+state and `/mcp restart` restarts them. Tools are named `<server>_<tool>`, prompts become
+`/<server>:<prompt>`, and resources are read with `list_mcp_resources` and `read_mcp_resource`.
 
-## Outils de l'agent
+## Local API
 
-`bash`, `read`, `write`, `edit`, `multiedit` (plusieurs remplacements atomiques), `glob`, `grep`,
-`list`, `todowrite`/`todoread`, `webfetch`, `websearch` (Brave ou Tavily si `BRAVE_API_KEY` /
-`TAVILY_API_KEY` est défini, DuckDuckGo sinon), et `task` (sous-agent d'exploration). Les actions
-sensibles demandent une autorisation (une fois, toujours, ou refus) ; l'agent **plan** ne peut rien
-modifier.
-
-Les commandes qui ne font que lire passent sans demander : `ls`, `cat`, `git status`…, et le
-diagnostic système (`df`, `free`, `ps`, `uptime`, `lsblk`, `systemctl status`, `ip a`…), y compris
-enchaînées par `&&`, `;` ou suivies de `| sort | head | grep | wc` ou d'un `awk`/`sed` qui ne fait
-que transformer le texte. Vous pouvez donc demander
-« fais un bilan de santé de ma machine » ; tout ce qui modifie le système attend votre accord.
-
-```sh
-phanos -p "Combien de place reste-t-il sur le disque ?"   # sans interface
-```
-
-### Diagnostics du langage (LSP)
-
-Après chaque `write`, `edit` ou `multiedit`, Phanos interroge le serveur de langage du fichier s'il est
-installé (`pyright-langserver` ou `ruff server` pour Python, `typescript-language-server`, `gopls`,
-`rust-analyzer`, `clangd`) et renvoie ses erreurs au modèle, qui peut les corriger aussitôt. Rien n'est
-installé par Phanos ; un serveur absent ou défaillant est simplement ignoré. Désactivation :
-`"lsp": false` dans la configuration, ou `PHANOS_NO_LSP=1`.
-
-### Thème
-
-`/theme` liste les thèmes, `/theme clair` (ou `sombre`, `contraste`) l'applique et l'enregistre.
-
-## En ligne de commande
-
-```sh
-phanos --sessions                     # lister les sessions du dossier
-phanos --export last -f md -o s.md    # exporter une session (md ou json)
-phanos --models                       # modèles disponibles
-phanos upgrade                        # mise à jour
-phanos uninstall [--purge]            # désinstallation (--purge : sessions et configuration)
-phanos doctor                         # diagnostic
-```
-
-Phanos vérifie au plus une fois par jour si une mise à jour existe et l'indique au démarrage
-(désactivable avec `PHANOS_NO_UPDATE_CHECK=1`).
-
-## API locale
-
-`phanos serve` expose le moteur en HTTP (JSON et flux SSE) pour piloter Phanos depuis un éditeur ou
-un script. Il écoute sur `127.0.0.1:4317` ; écouter ailleurs exige un jeton (`--token` ou
-`PHANOS_SERVER_TOKEN`, envoyé en `Authorization: Bearer …`).
+`phanos serve` exposes the engine over HTTP (JSON and SSE) on `127.0.0.1:4317`. Listening elsewhere
+requires a token (`--token` or `PHANOS_SERVER_TOKEN`, sent as `Authorization: Bearer ...`).
 
 ```sh
 phanos serve &
 curl -s -XPOST localhost:4317/sessions -d '{"title":"api"}'
-curl -s -XPOST localhost:4317/sessions/<id>/prompt -d '{"text":"explique ce dépôt"}'
+curl -s -XPOST localhost:4317/sessions/<id>/prompt -d '{"text":"explain this repository"}'
 curl -N localhost:4317/events
 ```
 
-Routes : `GET /health`, `GET /models`, `GET|POST /sessions`, `GET|DELETE /sessions/{id}`,
-`POST /sessions/{id}/prompt`, `POST /sessions/{id}/abort`, `GET /sessions/{id}/export?format=md|json`,
-`POST /permissions/{id}`, `GET /events`.
+Routes: `GET /health`, `GET /models`, `GET|POST /sessions`, `GET|DELETE /sessions/{id}`,
+`POST /sessions/{id}/prompt`, `POST /sessions/{id}/abort`,
+`GET /sessions/{id}/export?format=md|json`, `POST /permissions/{id}`, `GET /events`.
 
-## Configuration
+## Files and variables
 
-| Emplacement | Contenu |
+| Location | Content |
 |---|---|
-| `~/.config/phanos/` | clés saisies, providers personnalisés, préférences |
-| `~/.local/share/phanos/` | sessions, instantanés, cache |
-| `AGENTS.md` du projet | consignes lues par l'agent à chaque demande (`/init` le génère) |
+| `~/.config/phanos/` | configuration, API keys, MCP approvals |
+| `~/.local/share/phanos/` | sessions, snapshots, caches |
 
-Variables : `PHANOS_CONFIG_DIR`, `PHANOS_DATA_DIR`, `PHANOS_NO_UPDATE_CHECK`, `PHANOS_SERVER_TOKEN`.
+`PHANOS_CONFIG_DIR` and `PHANOS_DATA_DIR` override these directories (`XDG_CONFIG_HOME` and
+`XDG_DATA_HOME` are also honoured). Phanos checks for updates at most once a day;
+`PHANOS_NO_UPDATE_CHECK=1` disables this.
 
-## Développement
+## Contributing, security, license
 
-```sh
-uv venv && uv pip install -e ".[dev]"
-.venv/bin/python -m pytest -q
-.venv/bin/ruff check phanos tests && .venv/bin/ruff format phanos tests
-```
-
-| Module | Rôle |
-|---|---|
-| `phanos/engine/` | moteur : boucle agentique, outils, permissions, providers, instantanés, prompt système |
-| `phanos/ui/` | interface Textual, modales, widgets (phénix, outils, panneau latéral) |
-| `phanos/server.py` | API HTTP locale |
-| `phanos/lifecycle.py` | mises à jour, désinstallation, diagnostic |
-
-Limites connues : pas encore de LSP ; les ressources et prompts MCP ne sont pas exposés (outils seuls).
-
-## Licence
-
-MIT, voir [LICENSE](LICENSE). © 2026 TheShellMaster.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+MIT, see [LICENSE](LICENSE). Copyright 2026 TheShellMaster.
