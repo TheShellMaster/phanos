@@ -29,6 +29,9 @@ class ServerSpec:
     command: tuple[str, ...]
     roots: tuple[str, ...]
     language: str
+    first_wait: float = 0.0  # 0 : délais par défaut (FIRST_WAIT, WAIT)
+    wait: float = 0.0
+    settle: float = 0.0  # après une publication vide, attente d'une seconde passe (0 : SETTLE)
 
 
 # Ordre = préférence : pour Python, pyright (types) avant ruff (lint et syntaxe).
@@ -44,7 +47,8 @@ SERVERS = (
         "typescript",
     ),
     ServerSpec("gopls", (".go",), ("gopls",), ("go.mod", ".git"), "go"),
-    ServerSpec("rust-analyzer", (".rs",), ("rust-analyzer",), ("Cargo.toml",), "rust"),
+    # Diagnostics de cargo check : ~30 s à froid, quelques secondes ensuite.
+    ServerSpec("rust-analyzer", (".rs",), ("rust-analyzer",), ("Cargo.toml",), "rust", first_wait=60.0, wait=20.0, settle=8.0),
     ServerSpec("clangd", (".c", ".h", ".cc", ".cpp", ".hpp"), ("clangd",), ("compile_commands.json", ".git"), "cpp"),
 )  # fmt: skip
 
@@ -88,6 +92,11 @@ class LspClient:
         self._published: dict[str, asyncio.Event] = {}
         self._reader: asyncio.Task[None] | None = None
         self.dead = False
+        self.capabilities: dict[str, Any] = {}
+        self._pub_seq: dict[str, int] = {}
+        self._quiescent = asyncio.Event()  # serveur au repos (rust-analyzer)
+        self._reports_status = False
+        self._refresh = asyncio.Event()  # `workspace/diagnostic/refresh` : nouveaux résultats disponibles
 
     async def start(self) -> None:
         self.proc = await asyncio.create_subprocess_exec(
@@ -101,7 +110,7 @@ class LspClient:
         )
         self._reader = asyncio.create_task(self._read_loop())
         uri = self.root.as_uri()
-        await asyncio.wait_for(
+        init = await asyncio.wait_for(
             self.request(
                 "initialize",
                 {
@@ -112,13 +121,17 @@ class LspClient:
                         "textDocument": {
                             "synchronization": {"didSave": True},
                             "publishDiagnostics": {"relatedInformation": False},
+                            "diagnostic": {"dynamicRegistration": False},
                         },
                         "workspace": {"configuration": True, "workspaceFolders": True},
+                        # rust-analyzer : signale la fin de l'indexation (`quiescent`).
+                        "experimental": {"serverStatusNotification": True},
                     },
                 },
             ),
             timeout=30,
         )
+        self.capabilities = (init or {}).get("capabilities") or {}
         await self.notify("initialized", {})
 
     async def _send(self, msg: dict[str, Any]) -> None:
@@ -177,22 +190,43 @@ class LspClient:
             result: Any = None
             if method == "workspace/configuration":
                 result = [None] * len((msg.get("params") or {}).get("items") or [])
+            elif method == "workspace/diagnostic/refresh":
+                self._refresh.set()
             elif method == "workspace/workspaceFolders":
                 result = [{"uri": self.root.as_uri(), "name": self.root.name}]
             with contextlib.suppress(ConnectionError, OSError):
                 await self._send({"id": msg["id"], "result": result})
             return
+        if method == "experimental/serverStatus":
+            self._reports_status = True
+            if (msg.get("params") or {}).get("quiescent"):
+                self._quiescent.set()
+            else:
+                self._quiescent.clear()
+            return
         if method == "textDocument/publishDiagnostics":
             params = msg.get("params") or {}
             uri = str(params.get("uri") or "")
             self.diagnostics[uri] = list(params.get("diagnostics") or [])
+            self._pub_seq[uri] = self._pub_seq.get(uri, 0) + 1
             self._published.setdefault(uri, asyncio.Event()).set()
+
+    async def open(self, path: Path, text: str) -> None:
+        """Ouvre le document sans attendre de diagnostic (préchauffage)."""
+        uri = path.as_uri()
+        if uri in self._versions:
+            return
+        self._versions[uri] = 1
+        lang = _LANG_IDS.get(path.suffix.lower(), self.spec.language)
+        doc = {"uri": uri, "languageId": lang, "version": 1, "text": text}
+        await self.notify("textDocument/didOpen", {"textDocument": doc})
 
     async def check(self, path: Path, text: str) -> list[dict[str, Any]]:
         uri = path.as_uri()
         first = uri not in self._versions
         event = self._published.setdefault(uri, asyncio.Event())
         event.clear()
+        start = self._pub_seq.get(uri, 0)
         version = self._versions.get(uri, 0) + 1
         self._versions[uri] = version
         if first:
@@ -205,13 +239,60 @@ class LspClient:
                 {"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]},
             )
         await self.notify("textDocument/didSave", {"textDocument": {"uri": uri}, "text": text})
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(event.wait(), timeout=FIRST_WAIT if first else WAIT)
-            # Laisser arriver une éventuelle seconde publication (ex. analyse de types après la syntaxe).
-            event.clear()
+        pull = bool(self.capabilities.get("diagnosticProvider"))
+        pulled: list[dict[str, Any]] = []
+        if pull:
+            # Réponse directe du serveur ; les publications spontanées (ex. cargo check) ne sont
+            # attendues que brièvement.
+            self._refresh.clear()
+            limit = (self.spec.first_wait or FIRST_WAIT) if first else (self.spec.wait or WAIT)
+            if first:
+                # Document jamais ouvert : laisser le serveur indexer avant de demander (sinon : vide).
+                await asyncio.sleep(0.2)
+                if self._reports_status:
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self._quiescent.wait(), timeout=limit)
+            pulled = await self._pull(uri, limit)
+            if not pulled:
+                # Réponse vide : peut-être une analyse pas encore prête. Le serveur signale la fin par
+                # un refresh (ou une publication) ; on redemande alors une fois.
+                wait = limit if first else (self.spec.settle or SETTLE)
+                waiters = [asyncio.ensure_future(self._refresh.wait()), asyncio.ensure_future(event.wait())]
+                done, pending = await asyncio.wait(waiters, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
+                for w in pending:
+                    w.cancel()
+                if done:
+                    pulled = await self._pull(uri, limit)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(event.wait(), timeout=SETTLE)
-        return self.diagnostics.get(uri, [])
+        else:
+            with contextlib.suppress(TimeoutError):
+                limit = (self.spec.first_wait or FIRST_WAIT) if first else (self.spec.wait or WAIT)
+                await asyncio.wait_for(event.wait(), timeout=limit)
+                # Laisser arriver une éventuelle seconde publication (ex. types après la syntaxe).
+                event.clear()
+                empty = not self.diagnostics.get(uri)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(event.wait(), timeout=(self.spec.settle or SETTLE) if empty else SETTLE)
+        # Une publication antérieure à la modification décrit l'ancien contenu : ignorée.
+        pushed = self.diagnostics.get(uri, []) if self._pub_seq.get(uri, 0) > start else []
+        seen, merged = set(), []
+        for d in [*pulled, *pushed]:
+            key = ((d.get("range") or {}).get("start", {}).get("line"), str(d.get("message")))
+            if key not in seen:
+                seen.add(key)
+                merged.append(d)
+        return merged
+
+    async def _pull(self, uri: str, timeout: float) -> list[dict[str, Any]]:
+        """Diagnostics à la demande (LSP 3.17) : immédiats, sans attendre une publication."""
+        try:
+            res = await asyncio.wait_for(
+                self.request("textDocument/diagnostic", {"textDocument": {"uri": uri}}), timeout=timeout
+            )
+        except (TimeoutError, RuntimeError, ConnectionError):
+            return []
+        return list((res or {}).get("items") or []) if isinstance(res, dict) else []
 
     async def close(self) -> None:
         if self.proc is None:
@@ -254,6 +335,7 @@ class LspManager:
         self._clients: dict[tuple[str, str], LspClient] = {}
         self._broken: set[tuple[str, str]] = set()
         self._lock = asyncio.Lock()
+        self._warming: set[asyncio.Future[None]] = set()
 
     async def _client(self, path: Path) -> LspClient | None:
         found = server_for(path)
@@ -296,9 +378,27 @@ class LspManager:
             label = str(path)
         return format_diagnostics(label, diags, client.spec.id)
 
+    def warm(self, path: Path) -> None:
+        """Démarre en arrière-plan le serveur du fichier (lu par l'agent, donc sans doute bientôt
+        modifié) : l'indexation à froid ne retardera pas la première écriture."""
+        if not self.enabled or server_for(path) is None:
+            return
+
+        async def run() -> None:
+            with contextlib.suppress(Exception):
+                client = await self._client(path)
+                if client is not None:
+                    await client.open(path, path.read_text(encoding="utf-8", errors="replace"))
+
+        task = asyncio.ensure_future(run())
+        self._warming.add(task)
+        task.add_done_callback(self._warming.discard)
+
     def active(self) -> list[str]:
         return [f"{c.spec.id} ({c.root})" for c in self._clients.values() if not c.dead]
 
     async def close(self) -> None:
+        for task in list(self._warming):
+            task.cancel()
         clients, self._clients = list(self._clients.values()), {}
         await asyncio.gather(*(c.close() for c in clients), return_exceptions=True)

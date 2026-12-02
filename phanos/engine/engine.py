@@ -1142,7 +1142,10 @@ class PhanosEngine:
                     raise ToolError(text)
                 result = ToolResult(output=text[:30_000], title=f"{server.spec.name} · {mtool.remote_name}")
             else:
-                result = await TOOLS[name].run(TOOLS[name].normalize(args), ctx)
+                normalized = TOOLS[name].normalize(args)
+                result = await TOOLS[name].run(normalized, ctx)
+                if name == "read" and isinstance(normalized.get("filePath"), str):
+                    self.lsp.warm(ctx.resolve(normalized["filePath"]))
             if self.hooks.has("PostToolUse"):
                 outcome = await self._hook(
                     "PostToolUse",
