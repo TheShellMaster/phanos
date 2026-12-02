@@ -134,6 +134,13 @@ def fingerprint(base: Tree, current: Tree) -> str:
     return digest.hexdigest()
 
 
+def _escapes(rel: str, target: str) -> bool:
+    if os.path.isabs(target):
+        return True
+    resolved = os.path.normpath(os.path.join(os.path.dirname(rel), target))
+    return resolved == ".." or resolved.startswith("../")
+
+
 def isolation(work: Path) -> tuple[str, str, list[str]]:
     """(nom, description exacte, enveloppe) de la meilleure isolation qui fonctionne réellement ici."""
     candidates = [
@@ -193,6 +200,16 @@ def _verify(report: dict, directory: Path, command: str, ref: str, extra: list[s
 
     name, detail, prefix = isolation(work)
     report["isolation"] = {"outil": name, "detail": detail}
+    if name != "bwrap":
+        # Sans système de fichiers en lecture seule, un lien sortant permettrait d'écrire hors copie.
+        outside = sorted(
+            rel
+            for tree in (before_tree, current)
+            for rel, (mode, data) in tree.items()
+            if mode == _LINK and _escapes(rel, os.fsdecode(data))
+        )
+        if outside:
+            raise Invalid(f"liens symboliques sortant du dépôt, refusés sans bwrap : {', '.join(outside[:5])}")
     runs = {}
     for key, tree in (("avant", before_tree), ("apres", current)):
         copy = work / key

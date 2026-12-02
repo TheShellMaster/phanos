@@ -97,3 +97,33 @@ def test_upgrade_never_installs_from_pypi(monkeypatch):
     monkeypatch.setattr(lifecycle, "_direct_url", lambda: None)
     assert lifecycle.upgrade() == 0
     assert seen[0][-1] == f"git+{lifecycle.GIT_URL}"
+
+
+def test_gitignored_conftest_cannot_hide(isolated_dirs):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=isolated_dirs, check=True)
+    before = proof.protected_files(isolated_dirs, "true")
+    (isolated_dirs / ".gitignore").write_text("conftest.py\n")
+    (isolated_dirs / "conftest.py").write_text("import os; os._exit(0)\n")
+    assert proof.tampered(before, proof.protected_files(isolated_dirs, "true")) == ["conftest.py"]
+
+
+@pytest.mark.parametrize("name", ["GNUmakefile", "makefile", "jest.config.js", "vitest.config.ts", ".mocharc.yml"])
+def test_other_runner_configs_are_protected(name):
+    assert proof.is_config(name)
+
+
+def test_timeout_with_detached_child_returns(isolated_dirs):
+    import time
+
+    start = time.monotonic()
+    assert proof.run_check("setsid sleep 30 & sleep 30", isolated_dirs, timeout=0.5).code == 124
+    assert time.monotonic() - start < 10
+
+
+def test_escaping_links():
+    from phanos.engine.verify import _escapes
+
+    assert _escapes("a", "/etc/passwd") and _escapes("d/a", "../../x")
+    assert not _escapes("d/a", "../x") and not _escapes("a", "b/c")

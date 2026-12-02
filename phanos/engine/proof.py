@@ -17,7 +17,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from phanos.engine.tools import _walk
+from phanos.engine.tools import IGNORED_DIRS
 
 PROVEN, NOT_PROVEN, INVALID = 0, 3, 4
 TIMEOUT = 600
@@ -34,7 +34,11 @@ _CONFIG = {
     "setup.cfg",
     "package.json",
     "Makefile",
+    "makefile",
+    "GNUmakefile",
+    "noxfile.py",
 }
+_CONFIG_PATTERNS = ("jest.config.*", "vitest.config.*", ".mocharc*", "vite.config.*", "karma.conf.*")
 
 
 @dataclass
@@ -64,7 +68,13 @@ def run_check(
     except subprocess.TimeoutExpired:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-        out, _ = proc.communicate()
+        try:
+            # Un processus détaché peut garder le tube ouvert : attente bornée, puis abandon.
+            out, _ = proc.communicate(timeout=2)
+        except subprocess.TimeoutExpired as exc:
+            out = exc.output or b""
+            proc.stdout.close()
+            proc.wait()
         code = 124
     return Run(code, "\n".join(out.decode("utf-8", "replace").strip().splitlines()[-15:]))
 
@@ -95,7 +105,8 @@ def is_test(rel: str) -> bool:
 
 
 def is_config(rel: str) -> bool:
-    return Path(rel).name in _CONFIG
+    name = Path(rel).name
+    return name in _CONFIG or any(fnmatch.fnmatch(name, p) for p in _CONFIG_PATTERNS)
 
 
 def is_protected(rel: str, extra: list[str] | None = None) -> bool:
@@ -105,11 +116,16 @@ def is_protected(rel: str, extra: list[str] | None = None) -> bool:
 def protected_files(project: Path, command: str, extra: list[str] | None = None) -> dict[str, str]:
     """Empreintes des fichiers qui fondent la preuve."""
     chosen = _named_in(command, project)
-    for path in _walk(project):
-        if is_protected(str(path.relative_to(project)), extra):
-            chosen.add(path)
+    # Parcours du disque, sans `.gitignore` : sinon l'agent masquerait un `conftest.py` en l'ignorant.
+    for dirpath, dirnames, filenames in os.walk(project):
+        top = Path(dirpath).relative_to(project)
+        wanted = [d for d in dirnames if d not in IGNORED_DIRS]
+        dirnames[:] = wanted
+        for name in filenames:
+            if is_protected(str(top / name)):
+                chosen.add(Path(dirpath) / name)
     for pattern in extra or []:
-        # Un motif demandé explicitement vaut aussi pour les fichiers ignorés par git (.env, données).
+        # Un motif demandé explicitement vaut partout, dépendances comprises.
         for path in project.rglob("*"):
             if path.is_file() and fnmatch.fnmatch(str(path.relative_to(project)), pattern):
                 chosen.add(path)
