@@ -202,3 +202,19 @@ class TestCustomCommandsAndTools(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Diagnostic Phanos", report)
             self.assertIn("Commandes perso", report)
             self.assertIn("Aucun serveur MCP", await app._mcp_command(""))
+
+
+class TestEditorFallback(unittest.IsolatedAsyncioTestCase):
+    async def test_memory_without_suspend_support_does_not_crash(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        d = Path(tempfile.mkdtemp())
+        app = PhanosApp(project_dir=str(d))
+        shown: list[str] = []
+        async with app.run_test(size=(120, 40)):
+            app._append_system_notice = lambda t, *a, **k: shown.append(t)  # type: ignore[method-assign]
+            app._memory("")  # l'environnement de test ne permet pas suspend()
+            app.action_open_editor()
+        self.assertTrue(any("éditeur" in s for s in shown))
+        self.assertTrue((d / "AGENTS.md").exists())

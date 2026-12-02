@@ -221,6 +221,7 @@ class PhanosEngine:
         self._hook_started: set[str] = set()  # sessions ayant déclenché SessionStart
         self._hook_stops: dict[str, str] = {}  # `continue: false` demandé par un hook, par session
         self._background: set[asyncio.Task[Any]] = set()
+        self.max_steps_override: int | None = None  # `phanos -p --max-turns N`
 
     # ------------------------------------------------------------------ bus
     def publish(self, etype: str, props: dict[str, Any]) -> None:
@@ -607,7 +608,10 @@ class PhanosEngine:
             outcome = await self._hook("UserPromptSubmit", sid, {"prompt": text})
             if outcome.blocked or outcome.stop:
                 why = outcome.message or outcome.stop_reason or "sans motif"
-                self.publish("session.notice", {"sessionID": sid, "message": f"Demande bloquée par un hook : {why}"})
+                self.publish(
+                    "session.notice",
+                    {"sessionID": sid, "message": f"Demande bloquée par un hook : {why}", "blocked": True},
+                )
                 self._hook_stops.pop(sid, None)
                 self.publish("session.status", {"sessionID": sid, "status": {"type": "idle"}})
                 return
@@ -713,13 +717,16 @@ class PhanosEngine:
         context_limit = model_info.context if model_info else 128_000
         total_out = 0
 
-        for step in range(agent.max_steps):
+        max_steps = agent.max_steps
+        if self.max_steps_override:
+            max_steps = max(1, min(max_steps, self.max_steps_override))
+        for step in range(max_steps):
             if abort.is_set():
                 break
             if _estimate_tokens(messages) > context_limit * COMPACT_RATIO:
                 await self._compact(session, messages, provider_id, model_id, emit)
 
-            final_step = step == agent.max_steps - 1
+            final_step = step == max_steps - 1
             system = build_system_prompt(agent, self.project_dir, session.todos if emit else None)
             if final_step:
                 system += (
@@ -974,13 +981,7 @@ class PhanosEngine:
                     policy.remember(permission, pattern)
                 elif reply == "deny":
                     # Refus automatique (mode -p sans terminal) : le modèle peut retenter autrement.
-                    raise PermissionDenied(
-                        f"Action « {permission} » refusée sans accord ({pattern}). Seules les commandes de "
-                        "lecture simples passent : df, free, uptime, ps, lsblk, systemctl --failed, ls, cat…, "
-                        "éventuellement suivies de | sort | head | grep | wc ou d'un awk/sed qui ne fait que "
-                        "transformer le texte. Pas de system(), $(…), sous-shell, "
-                        "|| ni chemin système. Réessayez ainsi, ou répondez avec ce que vous savez."
-                    )
+                    raise PermissionDenied(_auto_denied_message(permission, pattern))
                 elif reply != "once":
                     raise _Rejected()
 
@@ -1182,6 +1183,24 @@ class PhanosEngine:
             kept = len(self._user_positions(session))
             session.snapshots = session.snapshots[-kept:] if kept else []
             self.publish("session.compacted", {"sessionID": session.id})
+
+
+def _auto_denied_message(permission: str, pattern: str) -> str:
+    """Refus sans terminal (`phanos -p` sans --yes) : explique au modèle ce qui reste possible."""
+    head = f"Action « {permission} » refusée sans accord ({pattern}). "
+    if permission == "bash":
+        return head + (
+            "Seules les commandes de lecture simples passent : df, free, uptime, ps, lsblk, systemctl --failed, "
+            "ls, cat…, éventuellement suivies de | sort | head | grep | wc ou d'un awk/sed qui ne fait que "
+            "transformer le texte. Pas de system(), $(…), sous-shell, || ni chemin système. Réessayez ainsi, "
+            "ou répondez avec ce que vous savez."
+        )
+    if permission == "edit":
+        return head + (
+            "Ce mode n'autorise aucune modification de fichier. Ne réessayez pas d'écrire : donnez le contenu "
+            "ou la modification proposée dans votre réponse."
+        )
+    return head + "Ne réessayez pas cette action : répondez avec ce que vous savez."
 
 
 class _Rejected(Exception):

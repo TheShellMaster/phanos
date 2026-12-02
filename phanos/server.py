@@ -108,7 +108,8 @@ class PhanosServer:
                 raise HttpError(403, "Hôte non local refusé (utilisez un jeton).")
             return
         given = headers.get("authorization", "").removeprefix("Bearer ").strip()
-        if not hmac.compare_digest(given, self.token):
+        # Comparaison en octets : compare_digest refuse les chaînes non ASCII (sinon erreur 500).
+        if not hmac.compare_digest(given.encode("utf-8", "surrogateescape"), self.token.encode("utf-8")):
             raise HttpError(401, "Jeton manquant ou invalide (en-tête Authorization: Bearer …).")
 
     async def _send(self, writer: asyncio.StreamWriter, status: int, payload: Any) -> None:

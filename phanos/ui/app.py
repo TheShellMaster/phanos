@@ -920,6 +920,11 @@ class PhanosApp(App[None]):
                 names = ", ".join(t.remote_name for t in server.tools[:12])
                 more = f" +{len(server.tools) - 12}" if len(server.tools) > 12 else ""
                 lines.append(f"      {names}{more}")
+                if server.prompts:
+                    cmds = ", ".join(f"/{sname}:{p.name}" for p in server.prompts[:8])
+                    lines.append(f"      prompts : {cmds}")
+                if server.resources:
+                    lines.append(f"      ressources : {len(server.resources)} (lisibles par l'agent)")
             elif server.status.startswith("en attente"):
                 # Approuver revient à exécuter ce code : on montre exactement ce qui sera lancé.
                 spec = server.spec
@@ -941,16 +946,34 @@ class PhanosApp(App[None]):
             path.write_text(f"{existing}{sep}- {arg}\n", encoding="utf-8")
             self._append_system_notice(f"✓ Consigne ajoutée à {path.name} : {arg}")
             return
+
+        if not path.exists():
+            path.write_text("# AGENTS.md\n\n", encoding="utf-8")
+        if self._run_editor(path):
+            self._append_system_notice(f"✓ {path} enregistré : il sera lu au prochain message.")
+
+    def _run_editor(self, path: Path) -> bool:
+        """Ouvre `path` dans $VISUAL/$EDITOR. Renvoie False (avec un message) si c'est impossible."""
         import os
         import shlex
         import subprocess
 
-        if not path.exists():
-            path.write_text("# AGENTS.md\n\n", encoding="utf-8")
+        from textual.app import SuspendNotSupported
+
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"
-        with self.suspend():
-            subprocess.run([*shlex.split(editor), str(path)], check=False)
-        self._append_system_notice(f"✓ {path} enregistré : il sera lu au prochain message.")
+        try:
+            command = [*shlex.split(editor), str(path)]
+            with self.suspend():
+                subprocess.run(command, check=False)
+        except SuspendNotSupported:
+            self._append_system_notice(
+                f"Ce terminal ne permet pas d'ouvrir un éditeur depuis Phanos. Modifiez {path} directement."
+            )
+            return False
+        except (OSError, ValueError) as exc:
+            self._append_system_notice(f"Éditeur « {editor} » impossible à lancer ({exc}). Réglez $EDITOR.")
+            return False
+        return True
 
     async def _doctor_report(self) -> str:
         import shutil
@@ -1238,20 +1261,18 @@ class PhanosApp(App[None]):
             self._append_system_notice("Historique trop court pour être compacté.")
 
     def action_open_editor(self) -> None:
-        import os
-        import shlex
-        import subprocess
         import tempfile
 
-        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"
         inp = self.query_one("#prompt-input", Input)
         with tempfile.NamedTemporaryFile("w+", suffix=".md", delete=False) as f:
             f.write(inp.value)
             tmp = f.name
-        with self.suspend():
-            subprocess.run([*shlex.split(editor), tmp], check=False)
-        text = Path(tmp).read_text(encoding="utf-8").strip()
-        Path(tmp).unlink(missing_ok=True)
+        try:
+            if not self._run_editor(Path(tmp)):
+                return
+            text = Path(tmp).read_text(encoding="utf-8").strip()
+        finally:
+            Path(tmp).unlink(missing_ok=True)
         if text:
             self.call_later(self.submit_user_prompt, self._expand_mentions(text))
 

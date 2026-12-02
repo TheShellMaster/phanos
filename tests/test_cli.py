@@ -198,3 +198,112 @@ def test_yes_without_prompt_is_rejected(tmp_path):
         [sys.executable, "-m", "phanos", "-y", str(tmp_path)], capture_output=True, text=True, timeout=60
     )
     assert r.returncode == 2 and "--yes" in r.stderr
+
+
+def _fake_prompt_env(monkeypatch, steps):
+    """Mode -p sans réseau : un fournisseur factice et des réponses scriptées."""
+    from phanos import _cli
+    from phanos.core.providers import ModelEntry
+    from phanos.engine import PhanosEngine
+    from phanos.engine.llm import ProviderRegistry
+
+    entry = ModelEntry(provider_id="fake", provider_name="Fake", model_id="m", display_name="m")
+
+    class Catalog:
+        providers = {"fake": object()}
+        preferred = ""
+
+        async def refresh(self, client):
+            return None
+
+        def find_model(self, s):
+            return entry
+
+        def get_default_model(self):
+            return entry
+
+    it = iter(steps)
+
+    async def stream_chat(self, provider_id, model_id, messages, *a, **k):
+        for ev in next(it):
+            yield ev
+
+    async def no_server(self):
+        return {"healthy": True}
+
+    monkeypatch.setattr(_cli, "ProviderCatalog", Catalog)
+    monkeypatch.setattr(ProviderRegistry, "stream_chat", stream_chat)
+    monkeypatch.setattr(PhanosEngine, "ensure_server", no_server)
+    return _cli
+
+
+def test_prompt_mode_stdout_has_final_answer_only(isolated_dirs, monkeypatch, capsys):
+    import asyncio
+    import json as _json
+
+    call = {"id": "c", "name": "list", "arguments": _json.dumps({"path": "."})}
+    cli = _fake_prompt_env(
+        monkeypatch, [[("text", "Je regarde le dossier."), ("tool_call", call)], [("text", "Réponse finale.")]]
+    )
+    code = asyncio.run(cli._run_single_prompt_cli(str(isolated_dirs), "liste", None))
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.out.strip() == "Réponse finale."  # ni en-tête, ni outils, ni narration intermédiaire
+    assert "Phanos" in captured.err and "Je regarde" not in captured.out
+
+
+def test_prompt_mode_json_output(isolated_dirs, monkeypatch, capsys):
+    import asyncio
+    import json as _json
+
+    usage = {"prompt_tokens": 12, "completion_tokens": 3}
+    cli = _fake_prompt_env(monkeypatch, [[("text", "quarante-deux"), ("usage", usage)]])
+    code = asyncio.run(cli._run_single_prompt_cli(str(isolated_dirs), "q", None, output_format="json"))
+    data = _json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert data["type"] == "result" and data["result"] == "quarante-deux" and data["is_error"] is False
+    assert data["usage"] == {"input_tokens": 12, "output_tokens": 3} and data["session_id"].startswith("ses_")
+
+
+def test_prompt_mode_stream_json_lines(isolated_dirs, monkeypatch, capsys):
+    import asyncio
+    import json as _json
+
+    cli = _fake_prompt_env(monkeypatch, [[("text", "ok")]])
+    asyncio.run(cli._run_single_prompt_cli(str(isolated_dirs), "q", None, output_format="stream-json"))
+    lines = [_json.loads(ln) for ln in capsys.readouterr().out.splitlines() if ln.strip()]
+    assert any(ln.get("type") == "message.part.delta" for ln in lines)
+    assert lines[-1]["type"] == "result" and lines[-1]["result"] == "ok"
+
+
+def test_prompt_mode_refused_write_exits_one_with_clear_reason(isolated_dirs, monkeypatch, capsys):
+    import asyncio
+    import io
+    import json as _json
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))  # pas de terminal : refus automatique
+    call = {"id": "w", "name": "write", "arguments": _json.dumps({"filePath": "x.txt", "content": "a"})}
+    cli = _fake_prompt_env(monkeypatch, [[("tool_call", call)], [("text", "Voici le contenu : a")]])
+    code = asyncio.run(cli._run_single_prompt_cli(str(isolated_dirs), "écris", None, output_format="json"))
+    data = _json.loads(capsys.readouterr().out)
+    assert code == 1 and data["permission_denied"] is True and not (isolated_dirs / "x.txt").exists()
+
+
+def test_prompt_mode_unknown_agent(isolated_dirs, monkeypatch, capsys):
+    import asyncio
+
+    cli = _fake_prompt_env(monkeypatch, [])
+    assert asyncio.run(cli._run_single_prompt_cli(str(isolated_dirs), "q", None, agent="inexistant")) == 2
+    assert "Agent principal inconnu" in capsys.readouterr().err
+
+
+def test_prompt_only_flags_rejected_without_prompt(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    from phanos import _cli
+
+    for flags in (["--output-format", "json"], ["--agent", "plan"], ["--max-turns", "3"]):
+        monkeypatch.setattr("sys.argv", ["phanos", *flags, str(tmp_path)])
+        with pytest.raises(SystemExit):
+            _cli.main()
+        assert "qu'avec -p" in capsys.readouterr().err

@@ -102,6 +102,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Avec -p : autoriser toutes les actions sans demander (à réserver aux dossiers de confiance)",
     )
     parser.add_argument(
+        "--output-format",
+        choices=["text", "json", "stream-json"],
+        default="text",
+        help="Avec -p : format de sortie (text : réponse seule ; json : objet résultat ; stream-json : un événement JSON par ligne)",
+    )
+    parser.add_argument(
+        "--agent", default=None, help="Avec -p : agent principal à utiliser (build, plan, personnalisé)"
+    )
+    parser.add_argument(
+        "--max-turns", type=int, default=None, metavar="N", help="Avec -p : nombre maximal d'étapes de l'agent"
+    )
+    parser.add_argument(
         "--models",
         action="store_true",
         help="Lister tous les modèles découverts (providers connectés) et quitter",
@@ -173,21 +185,43 @@ async def _run_single_prompt_cli(
     auto_approve: bool = False,
     session_id: str | None = None,
     continue_last: bool = False,
+    output_format: str = "text",
+    agent: str | None = None,
+    max_turns: int | None = None,
 ) -> int:
+    """Une demande sans interface. Sortie standard : la réponse finale seule (ou du JSON) ;
+    progression, outils, avis et questions : sortie d'erreur, pour que `phanos -p … > f` reste propre."""
+    import json
+
+    from phanos.engine.agents import is_primary
     from phanos.ui.widgets.claude_tools.tool_call_widget import (
         BULLET_CHAR,
         TREE_CONNECTOR,
         format_tool_header,
     )
 
-    console = Console()
+    out = Console()
+    err = Console(stderr=True)
+    as_json = output_format in ("json", "stream-json")
+
+    def emit_json(obj: dict) -> None:
+        sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
     client = PhanosEngine(project_dir=project_dir)
     catalog = ProviderCatalog()
     try:
+        if agent:
+            spec = client.agents().get(agent)
+            if spec is None or not is_primary(spec):
+                primaries = ", ".join(n for n, a in client.agents().items() if is_primary(a))
+                err.print(f"[bold #E06C75]Agent principal inconnu : {agent}.[/] Disponibles : {primaries}.")
+                return 2
+        client.max_steps_override = max_turns
         await client.ensure_server()
         await catalog.refresh(client)
         if not catalog.providers:
-            console.print(
+            err.print(
                 "[bold #E06C75]✗ Aucun provider connecté.[/] Ajoutez une clé dans ~/.env "
                 "(GROQ_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY…) ou lancez [bold]phanos[/] puis /provider. "
                 "Diagnostic : [bold]phanos doctor[/]"
@@ -199,13 +233,11 @@ async def _run_single_prompt_cli(
             entry = ModelEntry(provider_id=pid, provider_name=pid, model_id=mid, display_name=mid)
         elif entry is None:
             entry = catalog.get_default_model()
-            Console(stderr=True).print(
+            err.print(
                 f"[#D9AE62]Modèle « {model_str} » introuvable : {entry.full_id} utilisé (liste : phanos --models).[/]"
             )
         if not model_str and catalog.preferred and catalog.find_model(catalog.preferred) is None:
-            Console(stderr=True).print(
-                f"[#D9AE62]Modèle configuré « {catalog.preferred} » indisponible : {entry.full_id} utilisé.[/]"
-            )
+            err.print(f"[#D9AE62]Modèle configuré « {catalog.preferred} » indisponible : {entry.full_id} utilisé.[/]")
 
         from phanos.ui.widgets.claude_tools import tool_call_widget as _tcw
 
@@ -217,16 +249,20 @@ async def _run_single_prompt_cli(
         if not sid:
             sid = str((await client.create_session())["id"])
 
-        console.print(
-            f"[bold #FFC247]Phanos[/] [dim]│[/] [#F4ECE1]{entry.full_id}[/] "
-            f"[dim]│[/] [bold #7EC699]{'gratuit' if entry.is_promo_free else entry.provider_name}[/]"
-        )
+        if not as_json:
+            err.print(
+                f"[bold #FFC247]Phanos[/] [dim]│[/] [#F4ECE1]{entry.full_id}[/] "
+                f"[dim]│[/] [bold #7EC699]{'gratuit' if entry.is_promo_free else entry.provider_name}[/]"
+            )
 
         failed = False
         refused = False
+        error_text = ""
         printed_tools: set[str] = set()
         text_parts: dict[str, str] = {}
         part_types: dict[str, str] = {}
+        part_message: dict[str, str] = {}
+        message_order: list[str] = []
         user_msg_ids: set[str] = set()
 
         async def _send_after_connect() -> None:
@@ -236,26 +272,47 @@ async def _run_single_prompt_cli(
                 text=prompt,
                 provider_id=entry.effective_backend_provider_id,
                 model_id=entry.model_id,
+                agent=agent,
             )
 
         send_task = asyncio.create_task(_send_after_connect())
+
+        def note_text(pid: str, msg_id: str) -> None:
+            part_message[pid] = msg_id
+            if msg_id and msg_id not in message_order:
+                message_order.append(msg_id)
 
         async for event in client.stream_events():
             payload = event.get("payload") or {}
             etype = str(payload.get("type") or "")
             props = payload.get("properties") or {}
+            event_sid = (
+                props.get("sessionID")
+                or (props.get("info") or {}).get("sessionID")
+                or (props.get("part") or {}).get("sessionID")
+            )
+            if output_format == "stream-json" and event_sid == sid:
+                emit_json(payload)
 
             if etype == "message.updated":
                 info = props.get("info") or {}
                 if info.get("sessionID") == sid and info.get("role") == "user":
                     user_msg_ids.add(str(info.get("id") or ""))
                 elif info.get("sessionID") == sid and info.get("error"):
-                    err = info["error"]
-                    if isinstance(err, dict):
-                        err = (err.get("data") or {}).get("message") or err.get("message") or err
-                    console.print(f"[bold #E06C75]✗ {err}[/]", markup=True, highlight=False)
+                    e = info["error"]
+                    if isinstance(e, dict):
+                        e = (e.get("data") or {}).get("message") or e.get("message") or e
+                    error_text = str(e)
+                    err.print(f"[bold #E06C75]✗ {error_text}[/]", markup=True, highlight=False)
                     failed = True
                     break
+
+            elif etype == "session.notice":
+                if props.get("sessionID") == sid:
+                    err.print(f"[#E5C07B]{props.get('message', '')}[/]", markup=True, highlight=False)
+                    if props.get("blocked"):
+                        failed = True
+                        error_text = str(props.get("message") or "")
 
             elif etype == "message.part.updated":
                 part = props.get("part") or {}
@@ -271,7 +328,7 @@ async def _run_single_prompt_cli(
                     call_id = str(part.get("callID") or pid)
                     state = part.get("state") or {}
                     status = str(state.get("status") or "")
-                    if status in ("completed", "error") and call_id not in printed_tools:
+                    if status in ("completed", "error") and call_id not in printed_tools and not as_json:
                         printed_tools.add(call_id)
                         label, arg = format_tool_header(str(part.get("tool") or ""), state.get("input"))
                         color = "#7EC699" if status == "completed" else "#E06C75"
@@ -280,17 +337,19 @@ async def _run_single_prompt_cli(
                         t.append(f"{label}({arg})\n", style="bold #F4ECE1")
                         summary = summarize_tool_output(str(part.get("tool") or ""), status, state)
                         t.append(f"{TREE_CONNECTOR}{summary}", style="#9E9484")
-                        console.print(t)
-                elif ptype == "text" and part.get("text"):
-                    text_parts[pid] = str(part["text"])
+                        err.print(t)
+                elif ptype == "text":
+                    note_text(pid, msg_id)
+                    if part.get("text"):
+                        text_parts[pid] = str(part["text"])
 
             elif etype == "message.part.delta":
                 if props.get("sessionID") != sid or props.get("messageID") in user_msg_ids:
                     continue
                 pid = str(props.get("partID") or "")
                 if part_types.get(pid, "text") == "text" and props.get("field") == "text":
-                    delta = str(props.get("delta") or "")
-                    text_parts[pid] = text_parts.get(pid, "") + delta
+                    note_text(pid, str(props.get("messageID") or ""))
+                    text_parts[pid] = text_parts.get(pid, "") + str(props.get("delta") or "")
 
             elif etype == "permission.asked":
                 if props.get("sessionID") != sid:
@@ -300,12 +359,14 @@ async def _run_single_prompt_cli(
                 if auto_approve:
                     reply = "always"
                 elif sys.stdin.isatty():
-                    answer = await asyncio.to_thread(input, f"\nAutoriser {what} ? [o]ui / [t]oujours / [N]on : ")
+                    answer = await asyncio.to_thread(
+                        err.input, f"\nAutoriser {what} ? [o]ui / [t]oujours / [N]on : ", markup=False
+                    )
                     a = answer.strip().lower()
                     reply = "always" if a.startswith("t") else "once" if a.startswith(("o", "y")) else "reject"
                 else:
                     reply = "deny"
-                    console.print(f"[#E5C07B]Refusé ({what}) : relancez avec --yes pour autoriser les actions.[/]")
+                    err.print(f"[#E5C07B]Refusé ({what}) : relancez avec --yes pour autoriser les actions.[/]")
                 if reply in ("reject", "deny"):
                     refused = True
                 await client.reply_permission(req_id, reply)
@@ -317,15 +378,44 @@ async def _run_single_prompt_cli(
                         break
 
         await send_task
-        final_text = "\n".join(v.strip() for v in text_parts.values() if v.strip())
-        if final_text:
-            if console.is_terminal:
+        # Résultat : le texte du dernier message de l'assistant (comme `claude -p`).
+        result = ""
+        for msg_id in reversed(message_order):
+            chunk = "\n".join(
+                text_parts[p].strip() for p, m in part_message.items() if m == msg_id and text_parts.get(p, "").strip()
+            )
+            if chunk:
+                result = chunk
+                break
+        code = 1 if failed or refused else 0
+        if as_json:
+            info = client.session_info(sid)
+            usage = info.get("usage") or {}
+            emit_json(
+                {
+                    "type": "result",
+                    "is_error": bool(failed),
+                    "result": result if not failed else (result or error_text),
+                    "session_id": sid,
+                    "model": entry.full_id,
+                    "agent": info.get("agent"),
+                    "num_turns": info.get("turns"),
+                    "permission_denied": refused,
+                    "usage": {
+                        "input_tokens": int(usage.get("input") or 0),
+                        "output_tokens": int(usage.get("output") or 0),
+                    },
+                    "total_cost": round(float(usage.get("cost") or 0.0), 6),
+                }
+            )
+        elif result:
+            if out.is_terminal:
                 from rich.markdown import Markdown
 
-                console.print(Markdown(final_text))
+                out.print(Markdown(result))
             else:
-                console.print(final_text, markup=False, highlight=False)
-        return 1 if failed or refused else 0
+                out.print(result, markup=False, highlight=False, soft_wrap=True)
+        return code
     finally:
         await client.close()
 
@@ -340,7 +430,7 @@ def _sessions_cli(project_dir: str) -> int:
         return 0
     for s in sessions:
         when = time.strftime("%d/%m/%Y %H:%M", time.localtime(s.updated))
-        turns = sum(1 for m in s.messages if m.get("role") == "user")
+        turns = len(engine._user_positions(s))
         print(f"{s.id}  {when}  {turns:>3} msg  {s.title}")
     return 0
 
@@ -369,6 +459,17 @@ def _export_cli(project_dir: str, sid: str, fmt: str, output: str | None) -> int
     return 0
 
 
+def _read_ready_stdin(wait: float = 0.2) -> str:
+    """Lit l'entrée standard si des données arrivent ; ne bloque pas sur un flux ouvert mais muet (CI)."""
+    import select
+
+    try:
+        ready, _, _ = select.select([sys.stdin], [], [], wait)
+    except (OSError, ValueError):
+        return ""
+    return sys.stdin.read().strip() if ready else ""
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
@@ -377,6 +478,10 @@ def main() -> None:
         parser.error(f"dossier de projet introuvable : {args.project_dir}")
     if args.yes and args.prompt is None:
         parser.error("--yes ne s'utilise qu'avec -p (l'interface demande toujours votre accord)")
+    if args.prompt is None and (args.output_format != "text" or args.max_turns is not None or args.agent):
+        parser.error("--output-format, --agent et --max-turns ne s'utilisent qu'avec -p")
+    if args.max_turns is not None and args.max_turns < 1:
+        parser.error("--max-turns doit être au moins 1")
     if args.session and PhanosEngine(project_dir=project_dir).store.load(args.session) is None:
         print(f"Session introuvable : {args.session} (voir phanos --sessions)", file=sys.stderr)
         raise SystemExit(1)
@@ -393,6 +498,11 @@ def main() -> None:
         args.prompt = "" if sys.stdin.isatty() else sys.stdin.read().strip()
         if not args.prompt:
             parser.error("option -p/--prompt : aucune invite fournie (argument ou entrée standard)")
+    elif args.prompt and not sys.stdin.isatty():
+        # `cat erreur.log | phanos -p "explique"` : l'entrée standard accompagne l'invite.
+        piped = _read_ready_stdin()
+        if piped:
+            args.prompt = f"{args.prompt}\n\n{piped}"
     if args.prompt:
         raise SystemExit(
             asyncio.run(
@@ -403,6 +513,9 @@ def main() -> None:
                     auto_approve=args.yes,
                     session_id=args.session,
                     continue_last=args.continue_last,
+                    output_format=args.output_format,
+                    agent=args.agent,
+                    max_turns=args.max_turns,
                 )
             )
         )
