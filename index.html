@@ -39,6 +39,7 @@
       <div class="nav__links">
         <a href="#moteur">Moteur</a>
         <a href="#outils">Outils</a>
+        <a href="#verifier">Vérifier</a>
         <a href="#modeles">Modèles</a>
         <a href="#avatar">Avatar</a>
         <a href="#clavier">Clavier</a>
@@ -177,10 +178,29 @@
     </section>
 
     <!-- Avatar -->
+    <section class="h-section" id="verifier" aria-labelledby="titre-verifier">
+      <div class="h-wrap">
+        <p class="h-eyebrow mono reveal">04 · Vérifier</p>
+        <h2 id="titre-verifier" class="h-h2 reveal">« C'est corrigé » ne suffit pas.</h2>
+        <p class="h-sub reveal"><code>phanos verify</code> contrôle le travail d'un agent, quel qu'il soit, ou d'une personne, sans aucun modèle. Votre commande doit échouer sur la version de base, réussir sur la version actuelle, et les fichiers de test ne doivent pas avoir changé.</p>
+        <div class="h-copy h-copy--big reveal">
+          <span class="mono h-copy__dollar" aria-hidden="true">$</span>
+          <code class="mono" id="cmd-verify">phanos verify --prove "pytest -q"</code>
+          <button class="h-copy__btn mono" type="button" data-copy="cmd-verify">Copier</button>
+        </div>
+        <div class="h-usage">
+          <div class="reveal"><code class="mono">phanos -p "…" --prove "…"</code><p>L'agent travaille, puis le même contrôle rend le verdict.</p></div>
+          <div class="reveal"><code class="mono">0 · 3 · 4</code><p>Vérifié, non vérifié, vérification impossible.</p></div>
+          <div class="reveal"><code class="mono">Isolation</code><p>Copies temporaires ; réseau coupé quand <code>bwrap</code> ou <code>unshare</code> fonctionne. Le rapport dit ce qui a été appliqué.</p></div>
+          <div class="reveal"><code class="mono">Limite</code><p>Ce n'est pas une preuve que le code est correct : le code jugé peut forcer la sortie de la commande.</p></div>
+        </div>
+      </div>
+    </section>
+
     <section class="h-section h-section--dark" id="avatar" aria-labelledby="titre-avatar">
       <div class="h-wrap h-split">
         <div>
-          <p class="h-eyebrow mono reveal">04 · L'avatar</p>
+          <p class="h-eyebrow mono reveal">05 · L'avatar</p>
           <h2 id="titre-avatar" class="h-h2 reveal">Un phénix qui suit le travail.</h2>
           <p class="h-sub reveal">Dessiné en points braille, le phénix de Phanos réagit à l'activité de l'agent. Il respire et cligne de l'œil au repos, lève la tête quand le modèle réfléchit, bat des ailes pendant un outil et se dresse en cas d'erreur. Ce que vous voyez ici est la même animation que dans le terminal.</p>
           <div class="h-states reveal" role="tablist" aria-label="États de l'avatar">
@@ -205,7 +225,7 @@
     <!-- Installer -->
     <section class="h-section h-section--alt" id="clavier" aria-labelledby="titre-clavier">
       <div class="h-wrap">
-        <p class="h-eyebrow mono reveal">05 · Au clavier</p>
+        <p class="h-eyebrow mono reveal">06 · Au clavier</p>
         <h2 id="titre-clavier" class="h-h2 reveal">Tout se fait sans quitter le clavier.</h2>
         <div class="h-keys reveal">
             <div class="h-key"><kbd>Entrée</kbd><span>Envoyer la demande</span></div>
@@ -227,9 +247,9 @@
 
     <section class="h-section" id="install" aria-labelledby="titre-install">
       <div class="h-wrap">
-        <p class="h-eyebrow mono reveal">06 · Installer</p>
+        <p class="h-eyebrow mono reveal">07 · Installer</p>
         <h2 id="titre-install" class="h-h2 reveal">Une commande, puis <code>phanos</code>.</h2>
-        <p class="h-sub reveal">Phanos est un outil Python (3.11 ou plus) installé depuis son dépôt git. Ensuite, <code>phanos upgrade</code> le tient à jour et <code>phanos doctor</code> vérifie l'installation.</p>
+        <p class="h-sub reveal">Phanos est un outil Python (3.11 ou plus) installé depuis son dépôt git. Ce dépôt est privé pour le moment : ces commandes ne fonctionnent qu'avec un accès accordé. Ensuite, <code>phanos upgrade</code> le tient à jour et <code>phanos doctor</code> vérifie l'installation.</p>
         <div class="h-install reveal">
           <div class="h-tabs" role="tablist" aria-label="Méthode d'installation">
             <button type="button" role="tab" id="in-uv" data-method="uv" aria-selected="true" tabindex="0">uv</button>
@@ -251,7 +271,7 @@
           <div class="reveal"><code class="mono">/agents · /hooks · /mcp</code><p>Listent les agents, les hooks et les serveurs MCP configurés.</p></div>
           <div class="reveal"><code class="mono">/theme clair</code><p>Thème sombre, clair ou contraste, enregistré.</p></div>
           <div class="reveal"><code class="mono">/usage · /cost · /context · /compact</code><p>Tokens, coût, remplissage du contexte, et résumé pour libérer de la place.</p></div>
-          <div class="reveal"><code class="mono">phanos serve</code><p>API HTTP locale (JSON et flux SSE) pour piloter Phanos depuis un éditeur ou un script.</p></div>
+          <div class="reveal"><code class="mono">phanos serve</code><p>API HTTP locale (JSON et flux SSE), protégée par un jeton, pour piloter Phanos depuis un éditeur ou un script.</p></div>
           <div class="reveal"><code class="mono">phanos upgrade · doctor · uninstall</code><p>Mise à jour, diagnostic et désinstallation propre.</p></div>
         </div>
       </div>
@@ -262,11 +282,11 @@
       <div class="h-wrap h-faq">
         <h2 id="titre-faq" class="h-h2 reveal">Questions fréquentes</h2>
         <div>
-          <details class="reveal"><summary>Mon code est-il envoyé quelque part ?</summary><p>Seulement au fournisseur de modèle que vous avez choisi, au moment où l'agent en a besoin. Le moteur, les sessions et la configuration restent sur votre machine. Avec Ollama en local, rien ne sort.</p></details>
+          <details class="reveal"><summary>Mon code est-il envoyé quelque part ?</summary><p>Seulement au fournisseur de modèle que vous avez choisi, au moment où l'agent en a besoin. Le moteur, les sessions et la configuration restent sur votre machine. Avec Ollama en local, le modèle ne reçoit rien à l'extérieur ; la recherche web, la lecture d'URL et les serveurs MCP utilisent le réseau s'ils sont appelés.</p></details>
           <details class="reveal"><summary>Faut-il payer pour l'utiliser ?</summary><p>Phanos est gratuit. Vous fournissez votre propre clé. L'offre gratuite de Groq, les modèles <code>:free</code> d'OpenRouter ou un modèle Ollama local permettent de démarrer sans dépenser.</p></details>
-          <details class="reveal"><summary>Peut-il casser mon projet ?</summary><p>Par défaut, toute modification de fichier et toute commande qui n'est pas en lecture seule vous sont soumises avant exécution. L'agent plan ne peut rien modifier, et <kbd>ctrl+z</kbd> annule un tour en restaurant les fichiers. Si vous modifiez un fichier pendant que l'agent travaille, il doit le relire avant de pouvoir le réécrire : vos changements ne sont pas écrasés. Les règles se règlent dans <code>~/.config/phanos/config.json</code>. Un dépôt cloné peut durcir ces règles avec son propre <code>.phanos/config.json</code>, jamais s'accorder des droits.</p></details>
+          <details class="reveal"><summary>Peut-il casser mon projet ?</summary><p>Par défaut, toute modification de fichier et toute commande qui n'est pas en lecture seule vous sont soumises avant exécution. L'agent plan n'a pas les outils d'écriture (une commande shell que vous approuvez peut tout de même écrire), et <kbd>ctrl+z</kbd> annule un tour en restaurant les fichiers. Si vous modifiez un fichier pendant que l'agent travaille, il doit le relire avant de pouvoir le réécrire : vos changements ne sont pas écrasés. Les règles se règlent dans <code>~/.config/phanos/config.json</code>. Un dépôt cloné peut durcir ces règles avec son propre <code>.phanos/config.json</code>, jamais s'accorder des droits.</p></details>
           <details class="reveal"><summary>Suit-il les conventions de mon projet ?</summary><p>Oui. Phanos lit <code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>PHANOS.md</code> ou <code>.cursorrules</code> en remontant depuis le dossier du projet, plus vos consignes globales dans <code>~/.config/phanos/AGENTS.md</code>.</p></details>
-          <details class="reveal"><summary>Peut-on l'utiliser dans un script ou en CI ?</summary><p>Oui. <code>phanos -p "votre demande"</code> exécute une demande sans interface et affiche les outils au fil de l'eau. La demande peut aussi arriver par l'entrée standard : <code>cat erreur.log | phanos -p</code>. Sans <code>-y</code>, toute action qui modifie le projet est refusée. Le code de retour vaut 0 en cas de succès, 1 en cas d'erreur ou d'action refusée, 2 si aucun fournisseur n'est configuré ou si la commande est mal formée. Pour piloter Phanos depuis un autre programme, <code>phanos serve</code> ouvre une API HTTP locale.</p></details>
+          <details class="reveal"><summary>Peut-on l'utiliser dans un script ou en CI ?</summary><p>Oui. <code>phanos -p "votre demande"</code> exécute une demande sans interface et affiche les outils au fil de l'eau. La demande peut aussi arriver par l'entrée standard : <code>cat erreur.log | phanos -p</code>. Sans <code>-y</code>, toute action qui modifie le projet est refusée. Le code de retour vaut 0 en cas de succès, 1 en cas d'erreur ou d'action refusée, 2 si aucun fournisseur n'est configuré ou si la commande est mal formée. Pour piloter Phanos depuis un autre programme, <code>phanos serve</code> ouvre une API HTTP locale, protégée par un jeton.</p></details>
           <details class="reveal"><summary>Peut-on reprendre une conversation ?</summary><p>Oui. Les sessions sont enregistrées par projet. <code>phanos -c</code> reprend la dernière, <code>phanos -s ses_…</code> une session précise, et <kbd>F3</kbd> les liste dans l'interface.</p></details>
         </div>
       </div>
