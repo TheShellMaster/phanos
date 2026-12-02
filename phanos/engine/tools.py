@@ -863,6 +863,121 @@ async def _webfetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     return ToolResult(_truncate(body, 50_000), title=url, metadata={"status": resp.status_code})
 
 
+# ---------------------------------------------------------------------------- websearch
+def _search_key(*names: str) -> str:
+    """Clé d'API de recherche : environnement ou ~/.env de l'utilisateur, jamais le .env d'un dépôt."""
+    from phanos.engine.config import load_dotenv_files
+
+    user_env = load_dotenv_files(str(Path.home()), user_only=True)
+    for name in names:
+        if value := (os.environ.get(name) or user_env.get(name) or "").strip():
+            return value
+    return ""
+
+
+def _parse_duckduckgo(html: str, limit: int) -> list[dict[str, str]]:
+    from html import unescape
+    from urllib.parse import parse_qs, urlsplit
+
+    results: list[dict[str, str]] = []
+    blocks = re.split(r'(?i)<div[^>]+class="[^"]*\bresult\b', html)[1:]
+    for block in blocks:
+        link = re.search(r'(?is)<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block)
+        if not link:
+            continue
+        href = unescape(link.group(1))
+        if href.startswith("//duckduckgo.com/l/") or "duckduckgo.com/l/?" in href:
+            href = parse_qs(urlsplit(href if href.startswith("http") else "https:" + href).query).get("uddg", [href])[0]
+        if "duckduckgo.com/y.js" in href:  # annonce
+            continue
+        snippet = re.search(r'(?is)class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div)>', block)
+        strip = lambda t: unescape(re.sub(r"<[^>]+>", "", t)).strip()  # noqa: E731
+        results.append(
+            {"title": strip(link.group(2)), "url": href, "snippet": strip(snippet.group(1)) if snippet else ""}
+        )
+        if len(results) >= limit:
+            break
+    return results
+
+
+async def _websearch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    query = str(args.get("query") or "").strip()
+    if not query:
+        raise ToolError("Le paramètre `query` est requis.")
+    limit = _int_arg(args, "limit", 8, 1, 20)
+    await ctx.ask("websearch", [query], {"query": query})
+    headers = {"User-Agent": "phanos-agent", "Accept": "application/json"}
+    results: list[dict[str, str]] = []
+    engine = ""
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as http:
+            if key := _search_key("BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY"):
+                engine = "Brave"
+                r = await http.get(
+                    "https://api.search.brave.com/res/v1/web/search",
+                    params={"q": query, "count": limit},
+                    headers={**headers, "X-Subscription-Token": key},
+                )
+                r.raise_for_status()
+                for item in (r.json().get("web") or {}).get("results") or []:
+                    results.append(
+                        {
+                            "title": str(item.get("title") or ""),
+                            "url": str(item.get("url") or ""),
+                            "snippet": re.sub(r"<[^>]+>", "", str(item.get("description") or "")),
+                        }
+                    )
+            elif key := _search_key("TAVILY_API_KEY"):
+                engine = "Tavily"
+                r = await http.post(
+                    "https://api.tavily.com/search",
+                    json={"query": query, "max_results": limit},
+                    headers={**headers, "Authorization": f"Bearer {key}"},
+                )
+                r.raise_for_status()
+                for item in r.json().get("results") or []:
+                    results.append(
+                        {
+                            "title": str(item.get("title") or ""),
+                            "url": str(item.get("url") or ""),
+                            "snippet": str(item.get("content") or ""),
+                        }
+                    )
+            else:
+                engine = "DuckDuckGo"
+                r = await http.post(
+                    "https://html.duckduckgo.com/html/",
+                    data={"q": query},
+                    headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) phanos-agent", "Accept": "text/html"},
+                )
+                if r.status_code == 202 or "anomaly" in r.text[:5000].lower():
+                    raise ToolError(
+                        "DuckDuckGo limite les requêtes automatiques en ce moment. Réessayez plus tard, ou "
+                        "définissez BRAVE_API_KEY ou TAVILY_API_KEY pour une recherche fiable."
+                    )
+                r.raise_for_status()
+                results = _parse_duckduckgo(r.text, limit)
+    except httpx.HTTPStatusError as exc:
+        raise ToolError(f"Recherche {engine} : HTTP {exc.response.status_code}.") from exc
+    except httpx.HTTPError as exc:
+        raise ToolError(f"Recherche {engine} impossible : {type(exc).__name__}.") from exc
+    results = [r for r in results if r["url"].startswith(("http://", "https://"))][:limit]
+    if not results:
+        return ToolResult(f"Aucun résultat pour « {query} » ({engine}).", title=query, metadata={"engine": engine})
+    lines = [f"Résultats ({engine}) pour « {query} » :"]
+    for i, item in enumerate(results, 1):
+        lines.append(f"{i}. {item['title'] or item['url']}\n   {item['url']}")
+        if item["snippet"]:
+            lines.append(f"   {_clip_text(item['snippet'], 300)}")
+    lines.append("\nPour lire une page, utilisez webfetch avec son URL.")
+    return ToolResult("\n".join(lines), title=query, metadata={"engine": engine, "results": len(results)})
+
+
+def _clip_text(text: str, width: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= width else text[: width - 1].rstrip() + "…"
+
+
 # ---------------------------------------------------------------------------- task
 async def _task(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if ctx.run_subagent is None:
@@ -1013,6 +1128,19 @@ TOOLS: dict[str, Tool] = {
             "Télécharge une URL et renvoie son contenu (texte extrait par défaut).",
             _obj({"url": {"type": "string"}, "format": {"type": "string", "enum": ["text", "html"]}}, ["url"]),
             _webfetch,
+        ),
+        Tool(
+            "websearch",
+            "Recherche sur le web et renvoie titres, URL et extraits. Pour l'actualité, la documentation "
+            "récente ou tout ce qui dépasse vos connaissances ; lisez ensuite les pages utiles avec webfetch.",
+            _obj(
+                {
+                    "query": {"type": "string", "description": "Requête de recherche"},
+                    "limit": {"type": "integer", "description": "Nombre de résultats (1 à 20, défaut 8)"},
+                },
+                ["query"],
+            ),
+            _websearch,
         ),
         Tool(
             "task",

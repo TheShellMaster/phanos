@@ -103,9 +103,11 @@ def format_tool_header(tool_name: str, tool_input: dict[str, Any] | None) -> tup
         desc = str(inp.get("description") or inp.get("prompt") or "")[:70]
         return ("Task", desc)
 
-    if t in ("webfetch", "websearch"):
-        url = str(inp.get("url") or inp.get("query") or "")
-        return ("Fetch", url)
+    if t == "websearch":
+        return ("Search", str(inp.get("query") or ""))
+
+    if t == "webfetch":
+        return ("Fetch", str(inp.get("url") or ""))
 
     # Generic fallback for MCP or custom tools
     summary_parts = []

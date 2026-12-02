@@ -88,10 +88,36 @@ def _write_json(path: Path, data: dict[str, Any], private: bool = False) -> None
     os.replace(tmp, path)
 
 
-def load_dotenv_files(project_dir: str) -> dict[str, str]:
-    """Valeurs de `~/.env` puis `<projet>/.env` (sans écraser l'environnement réel)."""
+def _tracked_by_git(path: Path) -> bool:
+    """Vrai si `path` est versionné : il vient alors du dépôt (cloné), pas de l'utilisateur."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("git"):
+        return False
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(path.parent), "ls-files", "--error-unmatch", path.name],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def load_dotenv_files(project_dir: str, user_only: bool = False) -> dict[str, str]:
+    """Valeurs de `~/.env` puis `<projet>/.env` (sans écraser l'environnement réel).
+
+    Un `.env` versionné dans le dépôt est ignoré : un dépôt cloné pourrait sinon fournir ses
+    propres clés d'API et faire passer le code de l'utilisateur par le compte d'un tiers."""
     values: dict[str, str] = {}
-    for path in (Path.home() / ".env", Path(project_dir) / ".env"):
+    candidates = [Path.home() / ".env"]
+    project_env = Path(project_dir) / ".env"
+    if not user_only and project_env.resolve() != candidates[0].resolve() and not _tracked_by_git(project_env):
+        candidates.append(project_env)
+    for path in candidates:
         if not path.is_file():
             continue
         try:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -46,6 +47,9 @@ def summarize_tool_output(tool: str, status: str, state: dict) -> str:
         return f"{len(lines)} résultat" + ("s" if len(lines) > 1 else "")
     if t == "task":
         return f"Sous-agent terminé ({len(lines)} lignes de réponse)"
+    if t == "websearch":
+        found = sum(1 for ln in lines if re.match(r"^\d+\. ", ln))
+        return f"{found} résultat" + ("s" if found > 1 else "") if found else _clip(lines[0])
     if not lines:
         return "Terminé"
     return _clip(lines[-1] if t == "bash" else lines[0])

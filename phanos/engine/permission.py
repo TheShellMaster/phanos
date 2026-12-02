@@ -97,6 +97,8 @@ DEFAULTS: dict[str, Any] = {
     "task": "allow",
     "edit": "ask",
     "webfetch": "ask",
+    # La requête part vers un service de recherche externe : accord demandé par défaut.
+    "websearch": "ask",
     "external_directory": "ask",
     "doom_loop": "ask",
     "bash": {**{p: "allow" for p in SAFE_BASH}, "*": "ask"},

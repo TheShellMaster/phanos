@@ -549,3 +549,99 @@ def test_webfetch_adds_https_to_bare_domains(isolated_dirs, monkeypatch):
     assert seen == ["https://exemple.com/page"]
     with pytest.raises(T.ToolError, match="http"):
         run(T._webfetch({"url": "ftp://x"}, c))
+
+
+def _search_ctx(tmp, asked=None):
+    import asyncio
+
+    from phanos.engine.tools import ToolContext
+
+    async def ask(permission, patterns, meta):
+        if asked is not None:
+            asked.append((permission, patterns))
+
+    return ToolContext(
+        project_dir=str(tmp),
+        session_id="s",
+        call_id="c",
+        agent="build",
+        abort=asyncio.Event(),
+        ask=ask,
+        update=lambda m: None,
+        read_files=set(),
+        todos=[],
+    )
+
+
+def _mock_http(monkeypatch, handler):
+    import httpx
+
+    real = httpx.AsyncClient
+
+    def fake(*a, **kw):
+        kw["transport"] = httpx.MockTransport(handler)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(httpx, "AsyncClient", fake)
+
+
+def test_websearch_duckduckgo_parsing(isolated_dirs, monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from phanos.engine.tools import TOOLS
+
+    for k in ("BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY", "TAVILY_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("HOME", str(isolated_dirs.parent))
+    page = (
+        '<div class="result results_links"><a class="result__a" href="//duckduckgo.com/l/?uddg='
+        'https%3A%2F%2Fdocs.python.org%2F3%2F&amp;rut=x">Doc <b>Python</b></a>'
+        '<a class="result__snippet" href="#">La documentation &amp; plus</a></div>'
+        '<div class="result"><a class="result__a" href="https://duckduckgo.com/y.js?ad=1">Pub</a></div>'
+    )
+    _mock_http(monkeypatch, lambda req: httpx.Response(200, text=page))
+    asked = []
+    r = asyncio.run(TOOLS["websearch"].run({"query": "python"}, _search_ctx(isolated_dirs, asked)))
+    assert "1. Doc Python" in r.output and "https://docs.python.org/3/" in r.output
+    assert "La documentation & plus" in r.output and "Pub" not in r.output
+    assert asked == [("websearch", ["python"])]
+
+
+def test_websearch_uses_brave_key_from_user_env_only(isolated_dirs, monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from phanos.engine.tools import TOOLS
+
+    for k in ("BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY", "TAVILY_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    home = isolated_dirs.parent / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    (isolated_dirs / ".env").write_text("BRAVE_API_KEY=cle-du-projet\n")  # jamais utilisée
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.host, req.headers.get("x-subscription-token")))
+        if req.url.host == "api.search.brave.com":
+            return httpx.Response(
+                200, json={"web": {"results": [{"title": "T", "url": "https://t.example", "description": "<b>d</b>"}]}}
+            )
+        return httpx.Response(200, text="")
+
+    _mock_http(monkeypatch, handler)
+    asyncio.run(TOOLS["websearch"].run({"query": "q"}, _search_ctx(isolated_dirs)))
+    assert seen[0][0] == "html.duckduckgo.com"  # la clé du projet est ignorée
+    (home / ".env").write_text("BRAVE_API_KEY=cle-utilisateur\n")
+    r = asyncio.run(TOOLS["websearch"].run({"query": "q"}, _search_ctx(isolated_dirs)))
+    assert seen[-1] == ("api.search.brave.com", "cle-utilisateur")
+    assert "1. T" in r.output and "   d" in r.output
+
+
+def test_websearch_requires_permission_by_default():
+    from phanos.engine.permission import PermissionPolicy
+
+    assert PermissionPolicy({}).evaluate("websearch", "n'importe quoi") == "ask"

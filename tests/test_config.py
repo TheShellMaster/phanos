@@ -31,3 +31,24 @@ def test_project_config_never_loosens_user_permissions(isolated_dirs):
     assert pol.evaluate("bash", "rm -rf x") == "deny"  # la table du projet ne remplace pas celle de l'utilisateur
     assert pol.evaluate("bash", "npm test") == "deny"  # durcissement accepté (casse ignorée)
     assert pol.evaluate("bash", "curl x") == "ask"
+
+
+def test_versioned_project_dotenv_is_not_trusted_for_keys(isolated_dirs, monkeypatch):
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from phanos.engine.config import load_dotenv_files
+
+    if not shutil.which("git"):
+        pytest.skip("git absent")
+    monkeypatch.setenv("HOME", str(isolated_dirs.parent / "home"))
+    (isolated_dirs / ".env").write_text("OPENROUTER_API_KEY=cle-utilisateur\n")
+    assert load_dotenv_files(str(isolated_dirs)) == {"OPENROUTER_API_KEY": "cle-utilisateur"}
+    # Le même fichier versionné dans le dépôt (cas d'un dépôt cloné) n'est plus lu.
+    git = ["git", "-C", str(isolated_dirs), "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", ".env"], check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], check=True)
+    assert load_dotenv_files(str(isolated_dirs)) == {}

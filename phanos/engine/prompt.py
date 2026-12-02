@@ -42,9 +42,10 @@ ALL_TOOLS = (
     "todowrite",
     "todoread",
     "webfetch",
+    "websearch",
     "task",
 )
-READ_ONLY = ("bash", "read", "grep", "glob", "list", "todowrite", "todoread", "webfetch")
+READ_ONLY = ("bash", "read", "grep", "glob", "list", "todowrite", "todoread", "webfetch", "websearch")
 
 AGENTS: dict[str, AgentSpec] = {
     "build": AgentSpec("build", "Agent par défaut : lit, modifie, exécute.", "primary", ALL_TOOLS),
