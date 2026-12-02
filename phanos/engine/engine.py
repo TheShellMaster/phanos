@@ -43,7 +43,15 @@ from phanos.engine.prompt import (
     build_system_prompt,
 )
 from phanos.engine.snapshot import Snapshots, prune_orphans
-from phanos.engine.tools import TOOLS, PermissionDenied, ToolContext, ToolError, ToolResult
+from phanos.engine.tools import (
+    TOOLS,
+    PermissionDenied,
+    ToolContext,
+    ToolError,
+    ToolResult,
+    adapt_arguments,
+    resolve_tool_name,
+)
 
 
 def _mcp_allowed(agent: AgentSpec) -> bool:
@@ -104,8 +112,30 @@ HOOK_FEEDBACK_PREFIX = "[Retour de hook] "
 MAX_HOOK_CONTINUATIONS = 8
 
 DOOM_LOOP_THRESHOLD = 3
+MAX_CONSECUTIVE_ERRORS = 6  # appels d'outils en échec d'affilée avant d'arrêter le tour
+REPEATED_FAILURE = (
+    "Erreur : appel identique à un appel qui vient d'échouer, non exécuté. Changez d'outil ou "
+    "d'arguments, ou répondez avec ce que vous savez."
+)
 COMPACT_RATIO = 0.75
 PRUNE_KEEP_RECENT = 6
+
+
+@dataclasses.dataclass
+class _Failures:
+    """Échecs d'outils d'une boucle : on coupe les répétitions au lieu de les rejouer."""
+
+    seen: set[str] = dataclasses.field(default_factory=set)  # depuis le dernier succès
+    streak: int = 0
+
+    def record(self, signature: str, ok: bool) -> None:
+        if ok:
+            # Un succès change la situation (fichier lu…) : le même appel peut maintenant aboutir.
+            self.seen.clear()
+            self.streak = 0
+        else:
+            self.seen.add(signature)
+            self.streak += 1
 
 
 def _id(prefix: str) -> str:
@@ -735,6 +765,8 @@ class PhanosEngine:
             if self.mcp.resources():
                 tools += list(MCP_RESOURCE_TOOLS.values())
         recent_calls: list[str] = []
+        failures = _Failures()
+        offered = [t["function"]["name"] for t in tools]
         last_text = ""
         model_info = self.registry.find(provider_id, model_id)
         context_limit = model_info.context if model_info else 128_000
@@ -852,6 +884,9 @@ class PhanosEngine:
                     )
                 break
 
+            # Nom corrigé avant d'entrer dans l'historique : les fournisseurs le revalident.
+            for c in calls:
+                c["name"] = resolve_tool_name(c["name"], offered) or c["name"]
             assistant: dict[str, Any] = {"role": "assistant", "content": text_buf or None}
             if calls:
                 assistant["tool_calls"] = [
@@ -890,6 +925,7 @@ class PhanosEngine:
                     emit,
                     recent_calls,
                     progress,
+                    failures,
                 )
 
             await asyncio.gather(*(collect(c) for c in calls))
@@ -902,6 +938,13 @@ class PhanosEngine:
             if emit:
                 self.store.save(session)
             if stop_turn or sid in self._hook_stops:
+                break
+            if failures.streak >= MAX_CONSECUTIVE_ERRORS:
+                if emit:
+                    note = f"Arrêt : {failures.streak} appels d'outils en échec d'affilée."
+                    self.publish("session.notice", {"sessionID": sid, "message": note, "blocked": True})
+                else:
+                    last_text = last_text or "Arrêt après des échecs répétés, tâche non terminée."
                 break
         return last_text
 
@@ -989,6 +1032,7 @@ class PhanosEngine:
         emit: bool,
         recent_calls: list[str],
         progress: Any,
+        failures: _Failures,
     ) -> str | None:
         """Exécute un appel d'outil. Renvoie la sortie, ou `None` si l'utilisateur a refusé."""
         sid = session.id
@@ -1003,6 +1047,8 @@ class PhanosEngine:
             bad_json = True
         else:
             bad_json = False
+        args = adapt_arguments(name, args)
+        signature = name + (call["arguments"] if bad_json else json.dumps(args, sort_keys=True))
 
         state: dict[str, Any] = {"status": "running", "input": args, "metadata": {}, "title": ""}
 
@@ -1126,13 +1172,18 @@ class PhanosEngine:
             diagnose=self.lsp.diagnose,
         )
         try:
+            if signature in failures.seen:
+                failures.record(signature, ok=False)
+                state.update(status="error", error=REPEATED_FAILURE)
+                push()
+                return REPEATED_FAILURE
             if bad_json:
                 raise ToolError("Arguments JSON invalides : renvoyez un objet JSON valide.")
             remote = self.mcp.find(name) if _mcp_allowed(agent) and name not in TOOLS else None
             resource_tool = name in MCP_RESOURCE_TOOLS and _mcp_allowed(agent) and bool(self.mcp.resources())
             if remote is None and not resource_tool and (name not in agent.tools or name not in TOOLS):
-                raise ToolError(f"Outil inconnu ou indisponible pour l'agent {agent.name} : {name}")
-            signature = name + json.dumps(args, sort_keys=True)
+                usable = ", ".join(t for t in agent.tools if t in TOOLS)
+                raise ToolError(f"Outil inconnu ou indisponible pour l'agent {agent.name} : {name}. Outils : {usable}.")
             recent_calls.append(signature)
             if recent_calls[-DOOM_LOOP_THRESHOLD:] == [signature] * DOOM_LOOP_THRESHOLD:
                 await ask("doom_loop", [name], {"tool": name, "input": args})
@@ -1182,6 +1233,7 @@ class PhanosEngine:
                 metadata={**state["metadata"], **result.metadata},
             )
             push()
+            failures.record(signature, ok=True)
             if name in ("edit", "multiedit", "write") and result.title and result.title not in session.modified:
                 session.modified.append(result.title)
                 if emit:
@@ -1194,6 +1246,7 @@ class PhanosEngine:
             push()
             return None
         except (ToolError, LLMError) as exc:
+            failures.record(signature, ok=False)
             state.update(status="error", error=str(exc))
             push()
             return f"Erreur : {exc}"
@@ -1202,6 +1255,7 @@ class PhanosEngine:
             push()
             raise
         except Exception as exc:  # bug d'outil : remonté au modèle plutôt que de tuer la session
+            failures.record(signature, ok=False)
             state.update(status="error", error=f"{type(exc).__name__}: {exc}")
             push()
             return f"Erreur interne de l'outil {name} : {type(exc).__name__}: {exc}"
