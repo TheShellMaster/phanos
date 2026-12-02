@@ -477,6 +477,9 @@ def _read_ready_stdin(wait: float = 0.2) -> str:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    # `phanos -p --output-format json "question"` : -p sans valeur, la question arrive en positionnel.
+    if args.prompt == "-" and args.project_dir != "." and not os.path.isdir(args.project_dir):
+        args.prompt, args.project_dir = args.project_dir, "."
     project_dir = os.path.abspath(args.project_dir)
     if not os.path.isdir(project_dir):
         parser.error(f"dossier de projet introuvable : {args.project_dir}")

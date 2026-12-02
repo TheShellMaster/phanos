@@ -291,6 +291,10 @@ class ProviderRegistry:
                                 body["messages"] = _strip_images(body["messages"])
                                 yield ("notice", NO_VISION_NOTICE)
                                 continue
+                            if resp.status_code == 400 and _malformed_tool_call(detail) and attempt < MAX_ATTEMPTS - 1:
+                                # Appel d'outil mal formé par le modèle (outil inventé, JSON cassé) : le
+                                # fournisseur rejette la réponse entière. Le tirage suivant est souvent bon.
+                                continue
                             if resp.status_code == 400 and "stream_options" in body:
                                 body.pop("stream_options")
                                 continue
@@ -360,6 +364,13 @@ class ProviderRegistry:
 
 
 MAX_ATTEMPTS = 5
+
+
+def _malformed_tool_call(detail: str) -> bool:
+    d = detail.lower()
+    return any(k in d for k in ("tool_use_failed", "tool call validation failed", "failed to call a function"))
+
+
 NO_VISION_NOTICE = (
     "Ce modèle ne lit pas les images : elles n'ont pas été transmises (choisissez un modèle avec vision)."
 )

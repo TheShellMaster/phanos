@@ -671,3 +671,33 @@ def test_glob_and_grep_fallback_respect_gitignore(isolated_dirs, monkeypatch):
     assert "src.py" in g and "gen.py" not in g
     r = asyncio.run(T.TOOLS["grep"].run({"pattern": "CIBLE"}, ctx)).output
     assert "src.py" in r and "gen.py" not in r and "debug.log" not in r
+
+
+def test_edit_not_found_shows_closest_passage():
+    import pytest
+
+    from phanos.engine.tools import ToolError, _apply_edit
+
+    with pytest.raises(ToolError) as exc:
+        _apply_edit("a = 1\ndef total(xs):\n    return sum(xs\n", "def total(xs):\n    return sum(xs)", "y", False)
+    msg = str(exc.value)
+    assert "lignes 2-3" in msg and "-    return sum(xs\n+    return sum(xs)" in msg
+    with pytest.raises(ToolError, match="Aucun passage proche"):
+        _apply_edit(
+            "rien à voir\n", "zzzzzzzzzzzzzzzzzzzzzz qqqqq", "à", False
+        )  # « à » présent : pas « déjà appliquée »
+
+
+def test_argument_aliases_and_lenient_schema():
+    import pytest
+
+    from phanos.engine.tools import TOOLS, ToolError
+
+    schema = TOOLS["read"].schema()["function"]
+    assert "required" not in schema["parameters"] and "additionalProperties" not in schema["parameters"]
+    assert "Paramètres requis : filePath" in schema["description"]
+    assert TOOLS["read"].normalize({"path": "a.py"}) == {"filePath": "a.py"}
+    assert TOOLS["edit"].normalize({"file_path": "a", "old_string": "", "new_string": "x"})["oldString"] == ""
+    assert TOOLS["grep"].normalize({"pattern": "x", "path": "src"}) == {"pattern": "x", "path": "src"}
+    with pytest.raises(ToolError, match="oldString"):
+        TOOLS["edit"].normalize({"filePath": "a", "newString": "b"})

@@ -101,10 +101,41 @@ class Tool:
     run: Callable[[dict[str, Any], ToolContext], Awaitable[ToolResult]]
 
     def schema(self) -> dict[str, Any]:
-        return {
-            "type": "function",
-            "function": {"name": self.name, "description": self.description, "parameters": self.parameters},
-        }
+        # Sans `required` ni `additionalProperties: false` côté fournisseur : certains (Groq) valident
+        # le schéma et rejettent toute la réponse pour un argument mal nommé (`path` au lieu de
+        # `filePath`). L'outil normalise les alias et signale lui-même ce qui manque.
+        params = {k: v for k, v in self.parameters.items() if k not in ("required", "additionalProperties")}
+        required = self.parameters.get("required") or []
+        desc = self.description + (f" Paramètres requis : {', '.join(required)}." if required else "")
+        return {"type": "function", "function": {"name": self.name, "description": desc, "parameters": params}}
+
+    def normalize(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Arguments sous leur nom canonique (alias courants des modèles), puis contrôle des requis."""
+        props = self.parameters.get("properties") or {}
+        out = dict(args)
+        for prop in props:
+            if prop in out:
+                continue
+            snake = re.sub(r"(?<!^)([A-Z])", r"_\1", prop).lower()
+            for alias in (snake, *_ARG_ALIASES.get(prop, ())):
+                if alias in out and alias not in props:
+                    out[prop] = out.pop(alias)
+                    break
+        # Absent seulement : une chaîne vide est valide (`oldString` vide crée un fichier).
+        # `description` (libellé affiché) n'est jamais bloquant.
+        required = [r for r in self.parameters.get("required") or [] if r != "description"]
+        missing = [r for r in required if out.get(r) is None]
+        if missing:
+            raise ToolError(f"Paramètre(s) requis manquant(s) pour {self.name} : {', '.join(missing)}.")
+        return out
+
+
+_ARG_ALIASES = {
+    "filePath": ("path", "file", "filename", "file_name"),
+    "oldString": ("old", "old_text", "search"),
+    "newString": ("new", "new_text", "replace"),
+    "offset": ("line_start", "start_line"),
+}
 
 
 def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -449,6 +480,33 @@ REPLACERS: list[tuple[str, Callable[[str], str]]] = [
 ]
 
 
+def _closest_hint(content: str, old: str) -> str:
+    """Passage du fichier le plus proche de `oldString`, avec les différences : le modèle voit
+    ce qu'il a mal recopié au lieu de réessayer à l'aveugle."""
+    import difflib
+
+    lines, target = content.splitlines(), old.splitlines() or [old]
+    n = len(target)
+    if not lines or n > 200 or len(lines) > 20_000:  # coût borné sur les très gros fichiers
+        return " Relisez le fichier et copiez le texte exact."
+    best, best_i = 0.0, 0
+    joined = "\n".join(target)
+    for i in range(max(1, len(lines) - n + 1)):
+        ratio = difflib.SequenceMatcher(None, "\n".join(lines[i : i + n]), joined, autojunk=False).quick_ratio()
+        if ratio > best:
+            best, best_i = ratio, i
+    window = lines[best_i : best_i + n]
+    exact = difflib.SequenceMatcher(None, "\n".join(window), joined, autojunk=False).ratio()
+    if exact < 0.5:
+        return " Aucun passage proche : relisez le fichier et copiez le texte exact."
+    diff = difflib.unified_diff(window, target, "fichier", "oldString", lineterm="", n=0)
+    shown = "\n".join(list(diff)[2:][:30])
+    return (
+        f" Passage le plus proche (lignes {best_i + 1}-{best_i + len(window)}, {exact:.0%} identique) ; "
+        f"différences (- fichier, + votre oldString) :\n{shown}\nCopiez le texte exact du fichier."
+    )
+
+
 def _apply_edit(content: str, old: str, new: str, replace_all: bool) -> tuple[str, int, str]:
     """Applique un remplacement (exact, puis tolérant). Renvoie (contenu, nb de remplacements, stratégie)."""
     if old == new:
@@ -464,11 +522,12 @@ def _apply_edit(content: str, old: str, new: str, replace_all: bool) -> tuple[st
                 replacement = _reindent(new, old, content[spans[0][0] : spans[0][1]])
                 break
     if not spans:
-        if new and new in content:
+        # Seulement pour un `newString` assez distinctif : « x » figure dans presque tout fichier.
+        if len(new.strip()) >= 12 and new in content:
             raise ToolError(
                 "`oldString` introuvable, mais `newString` est déjà présent : la modification semble déjà appliquée."
             )
-        raise ToolError("`oldString` introuvable dans le fichier. Relisez le fichier et copiez le texte exact.")
+        raise ToolError("`oldString` introuvable dans le fichier." + _closest_hint(content, old))
     if len(spans) > 1 and not replace_all:
         raise ToolError(
             f"`oldString` apparaît {len(spans)} fois. Ajoutez du contexte pour le rendre unique "

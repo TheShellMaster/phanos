@@ -117,3 +117,40 @@ async def test_tool_name_repeated_in_every_chunk_is_not_duplicated(tmp_path, mon
 
     calls = await _stream_with(tmp_path, monkeypatch, _sse(frag('{"filePath"', True), frag(':"x"}')))
     assert [(c["name"], c["arguments"]) for c in calls] == [("read", '{"filePath":"x"}')]
+
+
+@pytest.mark.asyncio
+async def test_malformed_tool_call_is_retried(tmp_path, monkeypatch):
+    import json
+
+    import httpx
+
+    from phanos.engine import PhanosEngine
+    from phanos.engine import llm as L
+
+    monkeypatch.setattr(L, "_retry_delay", lambda *a: 0)
+    calls = []
+
+    def handler(request):
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            err = {
+                "error": {
+                    "message": "tool call validation failed: attempted to call tool 'commentary'",
+                    "code": "tool_use_failed",
+                }
+            }
+            return httpx.Response(400, json=err)
+        sse = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(handler)})
+    )
+    engine = PhanosEngine(project_dir=str(tmp_path))
+    await engine.add_custom_openai_provider("loc", "LOC", "http://local.test/v1", "k", ["m"])
+    out = [e async for e in engine.registry.stream_chat("loc", "m", [{"role": "user", "content": "x"}])]
+    assert ("text", "ok") in out and len(calls) == 2

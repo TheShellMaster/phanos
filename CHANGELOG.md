@@ -43,6 +43,12 @@
 - L'empreinte d'approbation d'un serveur MCP couvre tout sa définition (environnement, en-têtes).
 
 ### Corrigé
+- `phanos -p --output-format json "question"` : la question n'est plus prise pour un dossier de projet.
+- Groq rejetait toute la réponse quand le modèle nommait mal un argument (`path` au lieu de `filePath`) :
+  schéma tolérant, alias acceptés, paramètres requis vérifiés par l'outil. Un appel d'outil mal formé
+  (outil inventé) est relancé au lieu d'arrêter le tour.
+- `edit` : en cas d'échec, le passage le plus proche du fichier et les différences sont montrés au modèle ;
+  l'indication « déjà appliquée » ne se déclenche plus pour un `newString` très court.
 - `glob` et `grep` sans ripgrep respectent le `.gitignore` (fichiers générés et dépendances exclus).
 - `/undo` sur un instantané élagué supprimait les fichiers récents avant d'échouer : intégrité vérifiée d'abord.
 - Éditions parallèles d'un même fichier : plus de modification perdue ; refus si le fichier change

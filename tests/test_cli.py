@@ -307,3 +307,25 @@ def test_prompt_only_flags_rejected_without_prompt(tmp_path, monkeypatch, capsys
         with pytest.raises(SystemExit):
             _cli.main()
         assert "qu'avec -p" in capsys.readouterr().err
+
+
+def test_prompt_flag_followed_by_options_takes_positional_prompt(monkeypatch, isolated_dirs):
+    import pytest
+
+    from phanos import _cli
+
+    seen = {}
+
+    async def fake_run(**kw):
+        seen.update(kw)
+        return 0
+
+    monkeypatch.chdir(isolated_dirs)
+    monkeypatch.setattr(_cli, "_run_single_prompt_cli", fake_run)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("sys.argv", ["phanos", "-p", "--output-format", "json", "explique ce dépôt"])
+    with pytest.raises(SystemExit) as exc:
+        _cli.main()
+    assert exc.value.code == 0
+    assert seen["prompt"] == "explique ce dépôt" and seen["output_format"] == "json"
+    assert seen["project_dir"] == str(isolated_dirs)

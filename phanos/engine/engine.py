@@ -1142,7 +1142,7 @@ class PhanosEngine:
                     raise ToolError(text)
                 result = ToolResult(output=text[:30_000], title=f"{server.spec.name} · {mtool.remote_name}")
             else:
-                result = await TOOLS[name].run(args, ctx)
+                result = await TOOLS[name].run(TOOLS[name].normalize(args), ctx)
             if self.hooks.has("PostToolUse"):
                 outcome = await self._hook(
                     "PostToolUse",
