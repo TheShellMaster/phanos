@@ -35,6 +35,10 @@ Phanos lit les clés dans l'environnement ou dans `~/.env` : `GROQ_API_KEY`, `OP
 (elles sont alors stockées dans `~/.config/phanos/`, en permissions 600). Ollama local est détecté
 automatiquement.
 
+## Vérifier un changement
+
+`phanos verify --prove "CMD" [--base REF] [--protect MOTIF] [--json] [DOSSIER]` vérifie le travail de n'importe quel agent ou personne, sans modèle : la commande doit échouer sur la révision de base et réussir sur l'état actuel, tests inchangés. Copies temporaires, sans réseau quand `bwrap` ou `unshare` fonctionne ; le rapport dit l'isolation appliquée. Codes : 0 vérifié, 3 non vérifié, 4 vérification invalide. « Vérifié » signifie seulement que la commande a réussi dans ces conditions : le code jugé peut encore forcer un succès.
+
 ## Utilisation
 
 ```sh

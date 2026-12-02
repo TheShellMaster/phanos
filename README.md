@@ -47,6 +47,10 @@ Keys come from `/provider` (stored in `~/.config/phanos/auth.json`, mode 600), t
 `~/.env`, or the project's `.env` if git does not track it. `/provider` also adds OpenAI-compatible
 servers.
 
+## Verify any change
+
+`phanos verify --prove "CMD" [--base REF] [--protect PATTERN] [--json] [DIR]` checks work done by any agent or person, without any model: the command must fail on the base revision and pass on the current tree, with test files unchanged. It runs in temporary copies, without network when `bwrap` or `unshare` works; the report says which isolation was applied. Exit codes: 0 verified, 3 not verified, 4 invalid check. A verified verdict only means the command passed under the stated conditions: code under test can still force a success exit.
+
 ## Usage
 
 ```sh

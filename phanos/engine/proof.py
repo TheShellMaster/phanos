@@ -108,6 +108,11 @@ def protected_files(project: Path, command: str, extra: list[str] | None = None)
     for path in _walk(project):
         if is_protected(str(path.relative_to(project)), extra):
             chosen.add(path)
+    for pattern in extra or []:
+        # Un motif demandé explicitement vaut aussi pour les fichiers ignorés par git (.env, données).
+        for path in project.rglob("*"):
+            if path.is_file() and fnmatch.fnmatch(str(path.relative_to(project)), pattern):
+                chosen.add(path)
     return {os.path.relpath(p, project): _digest(p) for p in chosen}
 
 

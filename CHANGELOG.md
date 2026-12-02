@@ -2,6 +2,14 @@
 
 ## Non publié
 
+### Vérification et fiabilité
+- `phanos verify` : vérification sans modèle, en copies temporaires, avec isolation annoncée.
+- `-p --prove` : échec avant, réussite après, fichiers de preuve inchangés (`--protect` couvre aussi les fichiers ignorés).
+- Noms d'outils inventés ramenés au bon outil sans élargir les permissions ; échec identique non rejoué ; arrêt après
+  des échecs répétés ; limites de débit annoncées. Banc `bench/run.py` : aucun gain mesurable démontré à ce jour.
+- Sécurité : `upgrade` n'installe plus depuis PyPI (nom non publié, usurpable).
+- Documentation en anglais, `README.fr.md`, `SECURITY.md`, `CONTRIBUTING.md`, modèle de menace.
+
 ### Ajouté
 - Diagnostics LSP : après une écriture, les erreurs du serveur de langage installé (pyright, ruff,
   typescript-language-server, gopls, rust-analyzer, clangd) sont renvoyées au modèle.

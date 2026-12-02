@@ -105,15 +105,6 @@ def check_for_update(force: bool = False) -> str | None:
                 behind = _run(["git", "rev-list", "--count", "HEAD..@{u}"], cwd=inst.source).stdout.strip()
                 if behind.isdigit() and int(behind) > 0:
                     message = f"{behind} nouveau(x) commit(s) disponible(s) : lancez `phanos upgrade`."
-        elif _direct_url() is None:
-            # Installé depuis PyPI uniquement : sinon le nom pourrait désigner un autre paquet.
-            import httpx
-
-            r = httpx.get(f"https://pypi.org/pypi/{PACKAGE}/json", timeout=5)
-            if r.status_code == 200:
-                latest = str(r.json()["info"]["version"])
-                if _version_tuple(latest) > _version_tuple(__version__):
-                    message = f"Phanos {latest} est disponible (vous avez {__version__}) : lancez `phanos upgrade`."
     except Exception:
         message = None
     try:
@@ -152,7 +143,8 @@ def upgrade() -> int:
         if r.returncode:
             return r.returncode
     else:
-        source = _direct_url() or PACKAGE
+        # Jamais PyPI : le nom n'y est pas publié, un tiers pourrait le réserver et y placer son code.
+        source = _direct_url() or f"git+{GIT_URL}"
         r = _run([sys.executable, "-m", "pip", "install", "--upgrade", source])
         print(r.stdout.strip()[-800:] or r.stderr.strip()[-800:])
         if r.returncode:

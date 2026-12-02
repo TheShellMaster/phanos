@@ -104,5 +104,5 @@ data already sent, and it skips ignored files and files over 5 MB. It can be una
 
 `install.sh` may pipe the uv installer from the network into `sh`. Updates from a clone pull code
 that then runs as you. The package name `phanos-cli` is not published on PyPI by this project: do
-not install it from there. An installation with no recorded source falls back to that name in
-`phanos upgrade`, so install from a clone or a git URL.
+not install it from there. `phanos upgrade` never installs by that name from PyPI: without a recorded
+source it installs from the GitHub repository.

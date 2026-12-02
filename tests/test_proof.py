@@ -70,3 +70,30 @@ def test_timeout_and_protect_pattern(isolated_dirs):
     before = proof.protected_files(isolated_dirs, "true", ["*.sql"])
     (isolated_dirs / "schema.sql").write_text("b")
     assert proof.tampered(before, proof.protected_files(isolated_dirs, "true", ["*.sql"])) == ["schema.sql"]
+
+
+def test_protect_covers_gitignored_files(isolated_dirs):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=isolated_dirs, check=True)
+    (isolated_dirs / ".gitignore").write_text("data.bin\n")
+    (isolated_dirs / "data.bin").write_text("a")
+    assert "data.bin" in proof.protected_files(isolated_dirs, "true", ["data.bin"])
+
+
+def test_upgrade_never_installs_from_pypi(monkeypatch):
+    import subprocess
+
+    from phanos import lifecycle
+
+    seen = []
+
+    def fake(cmd, **kw):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(lifecycle, "_run", fake)
+    monkeypatch.setattr(lifecycle, "detect_install", lambda: lifecycle.Install("pip"))
+    monkeypatch.setattr(lifecycle, "_direct_url", lambda: None)
+    assert lifecycle.upgrade() == 0
+    assert seen[0][-1] == f"git+{lifecycle.GIT_URL}"
