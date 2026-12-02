@@ -115,8 +115,10 @@
           <article class="h-card reveal"><h3>Sous-agents</h3><p>Une recherche longue est confiée à un sous-agent, via l'outil <code>task</code>. Il travaille dans son propre contexte et ne renvoie que sa conclusion.</p></article>
           <article class="h-card reveal"><h3>Agents personnalisés</h3><p>Un fichier Markdown dans <code>.phanos/agents/</code> (ou <code>.claude/agents/</code>) définit un agent : description, mode, outils autorisés, température. Sans aucun outil d'écriture, il passe en lecture seule. <code>/agents</code> les liste, <code>/agent</code> en change.</p></article>
           <article class="h-card reveal"><h3>Commandes personnalisées</h3><p>Un fichier dans <code>.phanos/commands/test.md</code> devient la commande <code>/test</code>, avec <code>$ARGUMENTS</code>. Tapez <code>/</code> pour le menu : descriptions, flèches, Tab complète, Entrée exécute.</p></article>
-          <article class="h-card reveal"><h3>Hooks</h3><p>Des commandes shell déclenchées par les événements <code>PreToolUse</code>, <code>PostToolUse</code>, <code>UserPromptSubmit</code> et <code>Stop</code>, au format Claude Code. Un code de sortie 2 bloque l'action et renvoie l'erreur au modèle. Lues depuis votre config seule : un dépôt cloné n'exécute rien.</p></article>
-          <article class="h-card reveal"><h3>Serveurs MCP</h3><p>Branchez des serveurs MCP (stdio ou HTTP) au format Claude Code ou opencode. Leurs outils apparaissent sous <code>serveur_outil</code> et demandent votre accord. Un <code>.mcp.json</code> de projet ne démarre qu'après <code>/mcp approve</code>.</p></article>
+          <article class="h-card reveal"><h3>Hooks</h3><p>Des commandes shell déclenchées par neuf événements (<code>PreToolUse</code>, <code>PostToolUse</code>, <code>UserPromptSubmit</code>, <code>Stop</code>, <code>SessionStart</code>…), au format Claude Code, sortie JSON comprise. Un code de sortie 2 bloque l'action et renvoie l'erreur au modèle ; un hook <code>Stop</code> peut relancer l'agent. Lues depuis votre config seule : un dépôt cloné n'exécute rien.</p></article>
+          <article class="h-card reveal"><h3>Serveurs MCP</h3><p>Branchez des serveurs MCP (stdio ou HTTP) au format Claude Code ou opencode. Leurs outils apparaissent sous <code>serveur_outil</code> et demandent votre accord. Leurs prompts deviennent des commandes <code>/serveur:prompt</code>, et l'agent lit leurs ressources. Un <code>.mcp.json</code> de projet ne démarre qu'après <code>/mcp approve</code>.</p></article>
+          <article class="h-card reveal"><h3>Diagnostics du langage</h3><p>Après chaque modification, le serveur de langage installé (pyright ou ruff, typescript-language-server, gopls, rust-analyzer, clangd) signale ses erreurs à l'agent, qui les corrige aussitôt.</p></article>
+          <article class="h-card reveal"><h3>Images et recherche web</h3><p><code>@capture.png</code>, ou une image glissée dans le terminal, part vers les modèles qui lisent les images. L'outil <code>websearch</code> cherche sur le web (Brave, Tavily, ou DuckDuckGo sans clé), puis <code>webfetch</code> lit les pages.</p></article>
           <article class="h-card reveal"><h3>Garde-fou anti-boucle</h3><p>Si le même appel revient trois fois de suite, Phanos s'arrête et vous demande avant de continuer.</p></article>
           <article class="h-card reveal"><h3>Compaction</h3><p>Quand le contexte approche de sa limite, les anciennes sorties d'outils sont élaguées, puis l'historique est résumé en point de reprise.</p></article>
           <article class="h-card reveal"><h3>Sessions</h3><p>Chaque session est enregistrée en local : reprise (<code>phanos -c</code>), bifurcation, renommage et export Markdown ou JSON. Un clic sur un message ouvre ses options.</p></article>
@@ -136,7 +138,7 @@
           <ul class="h-tools reveal" aria-label="Outils disponibles">
             <li><b>read</b> lignes numérotées</li><li><b>edit</b> remplacement exact</li><li><b>multiedit</b> atomique</li><li><b>write</b> avec diff</li>
             <li><b>bash</b> sortie en direct</li><li><b>grep</b> via ripgrep</li><li><b>glob</b></li><li><b>list</b></li>
-            <li><b>todowrite</b></li><li><b>webfetch</b></li><li><b>task</b> sous-agent</li>
+            <li><b>todowrite</b></li><li><b>webfetch</b></li><li><b>websearch</b></li><li><b>task</b> sous-agent</li>
           </ul>
         </div>
         <pre class="h-code mono reveal" aria-label="Exemple de configuration"><span class="c-cmt"># ~/.config/phanos/config.json</span>
@@ -243,10 +245,11 @@
         </div>
         <div class="h-usage">
           <div class="reveal"><code class="mono">phanos</code><p>Ouvre l'interface dans le dossier courant.</p></div>
-          <div class="reveal"><code class="mono">phanos -p "explique ce dépôt"</code><p>Pose une seule question, sans interface.</p></div>
+          <div class="reveal"><code class="mono">phanos -p "explique ce dépôt"</code><p>Pose une seule question, sans interface. <code>--output-format json</code> pour les scripts.</p></div>
           <div class="reveal"><code class="mono">phanos --models</code><p>Liste les modèles disponibles avec vos clés.</p></div>
           <div class="reveal"><code class="mono">/model · /agent · /provider</code><p>Changent de modèle, d'agent ou de fournisseur en cours de session.</p></div>
           <div class="reveal"><code class="mono">/agents · /hooks · /mcp</code><p>Listent les agents, les hooks et les serveurs MCP configurés.</p></div>
+          <div class="reveal"><code class="mono">/theme clair</code><p>Thème sombre, clair ou contraste, enregistré.</p></div>
           <div class="reveal"><code class="mono">/usage · /cost · /context · /compact</code><p>Tokens, coût, remplissage du contexte, et résumé pour libérer de la place.</p></div>
           <div class="reveal"><code class="mono">phanos serve</code><p>API HTTP locale (JSON et flux SSE) pour piloter Phanos depuis un éditeur ou un script.</p></div>
           <div class="reveal"><code class="mono">phanos upgrade · doctor · uninstall</code><p>Mise à jour, diagnostic et désinstallation propre.</p></div>
