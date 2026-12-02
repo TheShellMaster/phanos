@@ -19,6 +19,7 @@ import httpx
 
 from phanos import __version__
 from phanos.engine.config import Config, data_dir
+from phanos.engine.tools import resolve_tool_name
 
 
 @dataclass
@@ -269,14 +270,22 @@ class ProviderRegistry:
         finish = "stop"
         timeout = httpx.Timeout(300.0, connect=15.0)
         async with httpx.AsyncClient(timeout=timeout) as http:
-            for attempt in range(MAX_ATTEMPTS):
+            waits = 0  # attentes de quota annoncées par le fournisseur : hors budget d'essais
+            for attempt in range(MAX_ATTEMPTS + MAX_RATE_WAITS):
+                spent = attempt - waits
                 received = False
                 try:
                     async with http.stream(
                         "POST", f"{spec.base_url}/chat/completions", headers=self._headers(spec), json=body
                     ) as resp:
                         if resp.status_code >= 400:
-                            detail = (await resp.aread()).decode("utf-8", "ignore")[:600]
+                            full = (await resp.aread()).decode("utf-8", "ignore")
+                            detail = full[:600]
+                            if resp.status_code == 400 and _malformed_tool_call(detail):
+                                # Nom inventé sans ambiguïté : on exécute l'appel au lieu de tout redemander.
+                                if call := _salvage_call(full, body.get("tools")):
+                                    calls[0] = call
+                                    break
                             if resp.status_code == 400 and "tools" in body and _tools_unsupported(detail):
                                 # Modèle sans appels d'outils : on le retient et on continue en simple chat.
                                 no_tools.add((provider_id, model_id))
@@ -291,17 +300,27 @@ class ProviderRegistry:
                                 body["messages"] = _strip_images(body["messages"])
                                 yield ("notice", NO_VISION_NOTICE)
                                 continue
-                            if resp.status_code == 400 and _malformed_tool_call(detail) and attempt < MAX_ATTEMPTS - 1:
+                            if resp.status_code == 400 and _malformed_tool_call(detail) and spent < MAX_ATTEMPTS - 1:
                                 # Appel d'outil mal formé par le modèle (outil inventé, JSON cassé) : le
                                 # fournisseur rejette la réponse entière. Renvoyer la même requête redonne
                                 # souvent la même erreur : on dit au modèle ce qui a été refusé.
                                 body["messages"] = _with_tool_correction(body["messages"], body.get("tools"), detail)
+                                yield ("notice", _rejected_notice(detail))
                                 continue
                             if resp.status_code == 400 and "stream_options" in body:
                                 body.pop("stream_options")
                                 continue
-                            if resp.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS - 1:
-                                await asyncio.sleep(_retry_delay(resp.headers, attempt))
+                            if resp.status_code == 429 and waits < MAX_RATE_WAITS and _announced(resp.headers):
+                                # Quota par minute (Groq gratuit) : le délai annoncé suffit à repartir.
+                                waits += 1
+                                delay = _announced(resp.headers)
+                                yield ("notice", _wait_notice(spec.name, 429, delay))
+                                await asyncio.sleep(delay)
+                                continue
+                            if resp.status_code in RETRY_STATUS and spent < MAX_ATTEMPTS - 1:
+                                delay = _retry_delay(resp.headers, attempt)
+                                yield ("notice", _wait_notice(spec.name, resp.status_code, delay))
+                                await asyncio.sleep(delay)
                                 continue
                             raise LLMError(f"{spec.name} HTTP {resp.status_code} : {_error_message(detail)}")
                         said_text = retry = False
@@ -317,7 +336,12 @@ class ProviderRegistry:
                                 continue
                             if chunk.get("error"):
                                 detail = json.dumps(chunk["error"])
-                                if _malformed_tool_call(detail) and not said_text and attempt < MAX_ATTEMPTS - 1:
+                                if _malformed_tool_call(detail) and not said_text:
+                                    if call := _salvage_call(detail, body.get("tools")):
+                                        calls.clear()
+                                        calls[0] = call
+                                        break
+                                if _malformed_tool_call(detail) and not said_text and spent < MAX_ATTEMPTS - 1:
                                     # Même rejet, mais annoncé en cours de flux : correction et relance.
                                     body["messages"] = _with_tool_correction(
                                         body["messages"], body.get("tools"), detail
@@ -325,6 +349,7 @@ class ProviderRegistry:
                                     calls.clear()
                                     slot_of.clear()
                                     retry = True
+                                    yield ("notice", _rejected_notice(detail))
                                     break
                                 raise LLMError(_error_message(detail))
                             received = True
@@ -368,7 +393,7 @@ class ProviderRegistry:
                     break
                 except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ReadError) as exc:
                     # Coupure réseau : on ne relance que si rien n'a encore été transmis à l'appelant.
-                    if received or attempt >= MAX_ATTEMPTS - 1:
+                    if received or spent >= MAX_ATTEMPTS - 1:
                         raise LLMError(f"{spec.name} : connexion interrompue ({type(exc).__name__}).") from exc
                     await asyncio.sleep(_retry_delay({}, attempt))
         for idx in sorted(calls):
@@ -380,6 +405,7 @@ class ProviderRegistry:
 
 
 MAX_ATTEMPTS = 5
+MAX_RATE_WAITS = 6
 
 
 _CORRECTION = "Ton dernier appel d'outil a été refusé"
@@ -387,18 +413,55 @@ _CORRECTION = "Ton dernier appel d'outil a été refusé"
 
 def _with_tool_correction(messages: list[dict[str, Any]], tools: Any, detail: str) -> list[dict[str, Any]]:
     names = ", ".join(t.get("function", {}).get("name", "") for t in tools or [])
-    note = (
-        f"{_CORRECTION} : {_error_message(detail)[:300]}\n"
+    advice = (
         f"Seuls ces outils existent : {names}. Pour lister des fichiers, utilise `list` ou `glob`. "
         "Recommence avec un appel valide."
+        if names
+        else "Aucun outil n'est disponible maintenant : réponds uniquement en texte."
     )
+    note = f"{_CORRECTION} : {_error_message(detail)[:300]}\n{advice}"
     kept = [m for m in messages if not str(m.get("content") or "").startswith(_CORRECTION)]
     return [*kept, {"role": "user", "content": note}]
 
 
+def _salvage_call(detail: str, tools: Any) -> dict[str, Any] | None:
+    """Appel rejeté par le fournisseur, récupéré depuis `failed_generation` si son nom désigne
+    clairement un outil proposé. Il passera par les permissions comme tout autre appel."""
+    try:
+        data = json.loads(detail)
+        error = data.get("error", data)
+        generation = json.loads(error["failed_generation"])
+        name, args = generation["name"], generation["arguments"]
+        if isinstance(args, str):
+            args = json.loads(args)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    offered = [t.get("function", {}).get("name", "") for t in tools or []]
+    resolved = resolve_tool_name(name, offered) if isinstance(name, str) else None
+    if resolved is None or not isinstance(args, dict):
+        return None
+    return {"id": f"call_repare_{int(time.time() * 1000)}", "name": resolved, "arguments": json.dumps(args)}
+
+
+def _rejected_notice(detail: str) -> str:
+    return f"Appel d'outil refusé par le fournisseur, nouvel essai : {_error_message(detail)[:160]}"
+
+
+def _wait_notice(provider: str, status: int, delay: float) -> str:
+    cause = "limite de débit atteinte" if status == 429 else f"erreur HTTP {status}"
+    return f"{provider} : {cause}, nouvel essai dans {delay:.0f} s."
+
+
 def _malformed_tool_call(detail: str) -> bool:
     d = detail.lower()
-    return any(k in d for k in ("tool_use_failed", "tool call validation failed", "failed to call a function"))
+    markers = (
+        "tool_use_failed",
+        "tool call validation failed",
+        "failed to call a function",
+        "output_parse_failed",  # Groq : sortie du modèle illisible (« Parsing failed »)
+        "could not be parsed",
+    )
+    return any(k in d for k in markers)
 
 
 NO_VISION_NOTICE = (
@@ -438,13 +501,16 @@ def _tools_unsupported(detail: str) -> bool:
 
 def _retry_delay(headers: Any, attempt: int) -> float:
     """Délai avant nouvel essai : respecte Retry-After, sinon backoff exponentiel plafonné (1, 2, 4, 8 s…)."""
+    return _announced(headers) or min(20.0, 2.0**attempt)
+
+
+def _announced(headers: Any) -> float:
+    """Délai demandé par le fournisseur (Retry-After d'au plus une minute), sinon 0."""
     try:
         value = float(headers.get("retry-after") or headers.get("Retry-After") or 0)
-        if 0 < value <= 60:
-            return value
     except (TypeError, ValueError, AttributeError):
-        pass
-    return min(20.0, 2.0**attempt)
+        return 0.0
+    return value if 0 < value <= 60 else 0.0
 
 
 def usage_cost(info: ModelInfo | None, prompt_tokens: int, completion_tokens: int) -> float:

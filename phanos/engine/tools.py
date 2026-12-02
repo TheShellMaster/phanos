@@ -16,10 +16,11 @@ import html
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -136,6 +137,61 @@ _ARG_ALIASES = {
     "newString": ("new", "new_text", "replace"),
     "offset": ("line_start", "start_line"),
 }
+
+
+# Noms inventés par certains modèles (gpt-oss surtout) dont l'équivalent est sans ambiguïté.
+_TOOL_ALIASES = {
+    "ls": "list",
+    "list_files": "list",
+    "list_dir": "list",
+    "list_directory": "list",
+    "print_tree": "list",
+    "cat": "read",
+    "read_file": "read",
+    "open_file": "read",
+    "write_file": "write",
+    "create_file": "write",
+    "edit_file": "edit",
+    "search": "grep",
+    "search_files": "grep",
+    "shell": "bash",
+    "exec": "bash",
+    "run_command": "bash",
+}
+_TOOL_NAMESPACES = ("functions", "function", "tools", "tool", "repo_browser", "container")
+
+
+def resolve_tool_name(name: str, available: Collection[str]) -> str | None:
+    """Outil disponible désigné par un nom inventé, ou None au moindre doute.
+
+    Seuls les outils de `available` (ceux de l'agent) peuvent sortir d'ici, et l'appel suit ensuite
+    le même chemin qu'un appel normal : mêmes permissions, mêmes hooks."""
+    if name in available:
+        return name
+    short = name.split("<|", 1)[0].strip()  # jetons de canal collés au nom
+    prefix, dot, rest = short.rpartition(".")
+    if dot:
+        if prefix not in _TOOL_NAMESPACES:
+            return None
+        short = rest
+    short = short if short in available else _TOOL_ALIASES.get(short.lower(), short.lower())
+    return short if short in available else None
+
+
+def adapt_arguments(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Arguments au format d'un autre agent : `cmd` (texte ou liste) pour `bash`."""
+    if name != "bash" or args.get("command") or not args.get("cmd"):
+        return args
+    out = dict(args)
+    cmd = out.pop("cmd")
+    if isinstance(cmd, list):
+        words = [str(w) for w in cmd]
+        # `["bash", "-lc", "…"]` : la permission doit porter sur la commande réelle.
+        wrapped = len(words) == 3 and words[0] in ("bash", "sh") and words[1] in ("-c", "-lc")
+        cmd = words[2] if wrapped else shlex.join(words)
+    out["command"] = str(cmd)
+    out.setdefault("description", out["command"][:80])
+    return out
 
 
 def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
