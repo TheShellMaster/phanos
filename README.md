@@ -90,8 +90,8 @@ phanos -y -p "fix the date parsing bug" --prove "pytest -q tests/test_dates.py"
 
 Phanos runs the command first; if it already succeeds, or exits with 126 or 127, nothing is done.
 After the agent finishes, protected files (test files, common test configuration, files named in the
-command, `--protect` matches) must be unchanged and the command must succeed. Exit codes: `0` proven,
-`3` not proven, `4` invalid proof. The command runs without a permission prompt, with a 600 second
+command, `--protect` matches) must be unchanged and the command must succeed. Exit codes: `0` verified,
+`3` not verified, `4` invalid check. The command runs without a permission prompt, with a 600 second
 limit. This is a check, not a guarantee: [it can be bypassed](docs/threat-model.md#--prove-can-be-bypassed).
 
 ### Other commands

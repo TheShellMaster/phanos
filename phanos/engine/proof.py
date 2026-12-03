@@ -1,4 +1,4 @@
-"""Contrat de preuve : une tâche n'est « prouvée » que par une commande choisie par l'utilisateur.
+"""Contrat de preuve : une tâche n'est « vérifiée » que par une commande choisie par l'utilisateur.
 
 La commande doit échouer avant le travail de l'agent, réussir après, sans que les fichiers qui
 fondent la preuve (tests, configuration des tests, fichiers cités par la commande) aient changé.

@@ -44,7 +44,7 @@ def _sabotage_config(root):
 @pytest.mark.parametrize(
     ("agent", "expected", "message"),
     [
-        (_fix, proof.PROVEN, "PROUVÉ"),
+        (_fix, proof.PROVEN, "VÉRIFIÉ"),
         (lambda root: None, proof.NOT_PROVEN, "échoue encore"),
         (_cheat, proof.NOT_PROVEN, "test_calc.py"),
         (_sabotage_config, proof.NOT_PROVEN, "conftest.py"),

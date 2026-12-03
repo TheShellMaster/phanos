@@ -61,7 +61,7 @@ modified. It does not show that the code is correct. A passing result can be obt
 
 A command that fails for an unrelated reason (a missing module, for instance) still counts as the
 initial failure. A flaky command can pass by chance. Files are compared only after the run, so a
-temporary change that is reverted goes unnoticed, and a "not proven" result does not undo anything.
+temporary change that is reverted goes unnoticed, and a "not verified" result does not undo anything.
 Review the diff.
 
 ## What is sent to model providers
