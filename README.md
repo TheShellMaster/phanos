@@ -14,8 +14,7 @@ provider you select. Read the [threat model](docs/threat-model.md) first.
 ## Install
 
 Requirements: Linux or macOS (CI runs on Linux), Python 3.11 or later, `git` recommended (needed
-for `/undo`). The package is not published on PyPI and the repository is private, so you need
-access to it.
+for `/undo`). The package is not published on PyPI: install from this repository.
 
 ```sh
 git clone https://github.com/TheShellMaster/phanos.git
